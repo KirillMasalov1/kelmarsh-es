@@ -7,14 +7,31 @@ from uuid import uuid4
 
 from httpx import ASGITransport, AsyncClient
 
-from backend.domain import Report, Request
+from backend.catalog import build_catalog
+from backend.domain import Frame, Property, Report, Request, Source, StorageError
+from backend.engine import run_analysis
 from backend.main import create_app
 from backend.tasks import AnalysisQueue
+from knowledge.loader import load_bundle
 
 
 def synthetic_report(request: Request) -> Report:
     """Вернуть PID для проверки фактической границы процессов."""
     return Report(request, (), (), (), (), str(os.getpid()), ())
+
+
+def unfinished_engine(request: Request) -> Report:
+    """Запустить настоящий движок на каталоге из паспорта без обращения к БД."""
+    origin = Source('test', '1', 'passport')
+    turbine = Frame('1', 'instance', (), (
+        Property('title', 'Kelmarsh 1', None, origin), Property('kind', 'turbine', None, origin),
+    ))
+    return run_analysis(request, build_catalog(load_bundle(), (turbine,)), None)
+
+
+def unavailable_database(request: Request) -> Report:
+    """Имитировать недоступную БД в рабочем процессе."""
+    raise StorageError('нет соединения')
 
 
 class BackendTests(unittest.IsolatedAsyncioTestCase):
@@ -56,8 +73,8 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await client.get(self.url)).status_code, 404)
 
     async def test_unfinished_stage(self) -> None:
-        """Реальный обработчик явно обозначает незавершённую экспертизу."""
-        queue = AnalysisQueue()
+        """Настоящий движок явно обозначает незавершённую экспертизу."""
+        queue = AnalysisQueue(unfinished_engine)
         client = await self.client(queue)
         await client.post(self.path, json=self.payload)
         await asyncio.wait_for(queue.pending.join(), 15)
@@ -65,6 +82,17 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['status'], 'failed')
         self.assertEqual(result['error']['code'], 'not_implemented')
         self.assertIsNone(result['report'])
+
+    async def test_storage_failure(self) -> None:
+        """Недоступная БД даёт публичную ошибку unavailable без внутренних подробностей."""
+        queue = AnalysisQueue(unavailable_database)
+        client = await self.client(queue)
+        await client.post(self.path, json=self.payload)
+        with self.assertLogs(level='ERROR'):
+            await asyncio.wait_for(queue.pending.join(), 15)
+        result = (await client.get(self.url)).json()
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['error'], {'code': 'unavailable', 'message': 'База данных недоступна'})
 
     async def test_validation(self) -> None:
         """Некорректный запрос не занимает место в очереди."""

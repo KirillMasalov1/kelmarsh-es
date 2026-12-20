@@ -8,8 +8,10 @@ from pathlib import Path
 import psycopg
 from sqlalchemy import create_engine
 
-from backend.domain import Metric, Period, Scope
-from backend.postgres_facts import read_snapshot, turbine_query
+from backend.catalog import build_catalog
+from backend.domain import Metric, Period, Quality, Scope, Source, StorageError
+from backend.postgres_facts import read_assets, read_facts, read_snapshot, turbine_query
+from knowledge.loader import load_bundle
 
 from database.importer.load import backfill, load, mapping
 from database.importer.main import connect, migrate
@@ -130,7 +132,118 @@ def check_core() -> None:
     print('SQLAlchemy Core OK')
 
 
+def check_facts() -> None:
+    """Проверить паспорта и факты на временных таблицах с различием нуля, пропуска и источника."""
+    engine = create_engine('postgresql+psycopg://', creator=connect)
+    try:
+        with engine.begin() as conn:
+            for statement in (
+                'CREATE TEMP TABLE devices (device_id text, kind text, title text)',
+                """CREATE TEMP TABLE turbines (
+                    device_id text, farm text, alias text, serial_number text, manufacturer text,
+                    model text, country text, commissioned date, rated_kw real, height_m real,
+                    diameter_m real, elevation_m real, latitude double precision,
+                    longitude double precision)""",
+                'CREATE TEMP TABLE migrations (name text, sha256 text)',
+                'CREATE TEMP TABLE imports (source_file text, checksum text)',
+                'CREATE TEMP TABLE equipment_imports (source_file text)',
+                'CREATE TEMP TABLE potential_imports (source_file text)',
+                """CREATE TEMP TABLE turbine_measurements (
+                    device_id text, measured_at timestamptz, power_kw double precision,
+                    potential_kw double precision, lost_kwh double precision,
+                    downtime_kwh double precision, performance_kwh double precision,
+                    curtailment_kwh double precision, theoretical_kwh double precision)""",
+                "INSERT INTO pg_temp.devices VALUES ('1', 'turbine', 'Kelmarsh 1'), "
+                "('Grid_Meter', 'meter', 'Kelmarsh Grid Meter')",
+                "INSERT INTO pg_temp.turbines (device_id, farm, manufacturer, model, commissioned, "
+                "rated_kw, height_m) VALUES ('1', 'Kelmarsh', 'Senvion', 'MM92', '2016-04-15', "
+                "2050, 78.5)",
+                "INSERT INTO pg_temp.migrations VALUES ('001_devices.sql', 'migration-sum')",
+                "INSERT INTO pg_temp.imports VALUES ('Kelmarsh_WT_static.csv', 'static-sum'), "
+                "('Kelmarsh_SCADA_2022_4457.zip', 'sum-2022'), "
+                "('Kelmarsh_SCADA_2021_4456.zip', 'sum-2021')",
+                "INSERT INTO pg_temp.potential_imports VALUES ('Kelmarsh_SCADA_2022_4457.zip')",
+                """INSERT INTO pg_temp.turbine_measurements (device_id, measured_at, power_kw,
+                       potential_kw, lost_kwh) VALUES
+                    ('1', '2022-01-01 00:00+00', 0, 4, NULL),
+                    ('1', '2022-01-01 00:20+00', 7, 9, 2),
+                    ('2', '2022-01-01 00:10+00', 99, 99, 99)""",
+            ):
+                conn.exec_driver_sql(statement)
+        with read_snapshot(engine) as conn:
+            assets = read_assets(conn)
+        assert [frame.id for frame in assets] == ['1', 'Grid_Meter'], assets
+        turbine, meter = assets
+        values = {prop.key: (prop.value, prop.unit) for prop in turbine.properties}
+        assert values == {
+            'title': ('Kelmarsh 1', None), 'kind': ('turbine', None),
+            'manufacturer': ('Senvion', None), 'model': ('MM92', None),
+            'commissioned': ('2016-04-15', None), 'rated_kw': (2050.0, 'kW'),
+            'height_m': (78.5, 'm'),
+        }, values
+        assert turbine.properties[0].source == Source(
+            'Kelmarsh_WT_static.csv', 'static-sum', 'devices.title#1')
+        assert {prop.key for prop in meter.properties} == {'title', 'kind'}
+        assert meter.properties[0].source == Source(
+            '001_devices.sql', 'migration-sum', 'devices.title#Grid_Meter')
+        catalog = build_catalog(load_bundle(), assets)
+        assert catalog.classes('1') == ('MM92', 'Turbine', 'Device')
+        assert catalog.classes('Grid_Meter') == ('GridMeter', 'Device')
+
+        def read(start: datetime, minutes: int, *names: str):
+            scope = Scope('1', Period(start, start + timedelta(minutes=minutes)))
+            metrics = [Metric(f'turbine_measurements.{name}', scope, 600) for name in names]
+            with read_snapshot(engine) as conn:
+                return read_facts(conn, tuple(metrics))
+
+        start = datetime(2022, 1, 1, tzinfo=UTC)
+        facts = read(start, 30, 'power_kw', 'lost_kwh', 'potential_kw')
+        assert [(f.quality, f.value) for f in facts] == [
+            (Quality.VALID, 0.0), (Quality.MISSING, None), (Quality.VALID, 7.0),
+            (Quality.MISSING, None), (Quality.MISSING, None), (Quality.VALID, 2.0),
+            (Quality.VALID, 4.0), (Quality.MISSING, None), (Quality.VALID, 9.0),
+        ], facts
+        assert facts[0].unit == 'kW' and facts[3].unit == 'kWh'
+        assert facts[0].sources == (Source(
+            'Kelmarsh_SCADA_2022_4457.zip', 'sum-2022', 'turbine_measurements.power_kw#1'),)
+        # 2021 загружен без оценок поставщика, 2020 не загружен совсем.
+        edge = read(datetime(2021, 12, 31, 23, 50, tzinfo=UTC), 20, 'power_kw', 'potential_kw')
+        assert [(f.quality, f.value) for f in edge] == [
+            (Quality.MISSING, None), (Quality.VALID, 0.0),
+            (Quality.NOT_LOADED, None), (Quality.VALID, 4.0),
+        ], edge
+        absent = read(datetime(2020, 1, 1, tzinfo=UTC), 10, 'power_kw')
+        assert [(f.quality, f.value, f.sources) for f in absent] == [
+            (Quality.NOT_LOADED, None, ())]
+        # Чужая турбина не попадает в выборку.
+        other = Scope('2', Period(start, start + timedelta(minutes=30)))
+        with read_snapshot(engine) as conn:
+            rows = read_facts(conn, (Metric('turbine_measurements.power_kw', other, 600),))
+        assert [f.value for f in rows] == [None, 99.0, None], rows
+
+        try:
+            with read_snapshot(engine) as conn:
+                conn.exec_driver_sql('SELECT * FROM no_such_table')
+        except StorageError:
+            pass
+        else:
+            raise AssertionError('Ошибка БД не преобразована')
+        with engine.begin() as conn:
+            conn.exec_driver_sql("DELETE FROM pg_temp.imports WHERE source_file = 'Kelmarsh_WT_static.csv'")
+        try:
+            with read_snapshot(engine) as conn:
+                read_assets(conn)
+        except StorageError:
+            pass
+        else:
+            raise AssertionError('Паспорта без записи об импорте приняты')
+    finally:
+        engine.dispose()
+    print('Facts OK')
+
+
 if __name__ == '__main__':
     with connect() as connection:
         run(connection)
     check_core()
+    check_facts()

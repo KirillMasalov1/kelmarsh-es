@@ -9,8 +9,9 @@
 Откройте [Swagger UI](http://127.0.0.1:8000/docs). Отправьте Request через
 POST /v1/analyses с уникальным UUID, объектом «1», окном UTC на границах
 10 минут, режимом targeted и целью F02. Проверьте статус через GET
-/v1/analyses/{run_id}. Сейчас ожидается failed с кодом not_implemented.
-Первый незавершённый этап — worker_database. Данные БД при этом не меняются.
+/v1/analyses/{run_id}. При работающей БД (make setup) ожидается failed с кодом
+not_implemented. Первый незавершённый этап — plan_checks. Без БД или файла .env
+код будет unavailable. Данные БД при этом не меняются.
 
 ## Карта модулей
 
@@ -18,10 +19,10 @@ POST /v1/analyses с уникальным UUID, объектом «1», окно
 |---|---|---|
 | [main](main.py) | create_app → FastAPI. lifespan проверяет Bundle и управляет очередью | Работает |
 | [api](api.py) | submit и retrieve возвращают TaskStatus или Problem | Работает для задач |
-| [tasks](tasks.py) | AnalysisQueue хранит статусы, process_request передаёт Request в run_analysis | Пул и таймер работают, подключение ресурсов предстоит |
+| [tasks](tasks.py) | AnalysisQueue хранит статусы, process_request передаёт Request в run_analysis. Недоступная БД даёт Problem unavailable | Пул, таймер и ресурсы процесса работают |
 | [domain](domain.py) | Неизменяемые сообщения между модулями | Типы определены |
-| [postgres_facts](postgres_facts.py) | Engine → снимок. Паспорта → Frame, пакет Metric → Fact | Готовы read_snapshot и turbine_query для F02 |
-| [catalog](catalog.py) | build_catalog объединяет Bundle и паспорта. Catalog разрешает связи, цели и продукции | Каркас |
+| [postgres_facts](postgres_facts.py) | Engine → снимок. Паспорта → Frame, пакет Metric → Fact по десятиминутным окнам | Готовы worker_database, read_snapshot, read_assets, read_facts для каналов F02 турбины. Остальные таблицы предстоят |
+| [catalog](catalog.py) | build_catalog объединяет Bundle и паспорта. Catalog разрешает связи, классы, цели и продукции | Работает |
 | [engine](engine.py) | run_analysis связывает план, чтение, вывод и объяснение | Этапы описаны, обход предстоит |
 | [losses](losses.py), [features](features.py) | Измерения → расчётные значения | Есть отдельные проверенные функции |
 | [evaluator](evaluator.py) | Правило, проверка и факты → Evaluation | Исполнение одной продукции работает |

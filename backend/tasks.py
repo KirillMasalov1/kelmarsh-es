@@ -11,7 +11,7 @@ from knowledge.loader import load_bundle
 from sqlalchemy.engine import Engine
 
 from .catalog import Catalog, build_catalog
-from .domain import ContractError, Problem, Report, Request, TaskStatus
+from .domain import ContractError, Problem, Report, Request, StorageError, TaskStatus
 from .engine import run_analysis
 from .postgres_facts import read_assets, read_snapshot, worker_database
 
@@ -68,6 +68,9 @@ class AnalysisQueue:
                     error = Problem('not_implemented', 'Этап экспертизы ещё не реализован')
                 except ContractError:
                     error = Problem('invalid', 'Запрос несовместим с каталогом')
+                except StorageError:
+                    logging.exception('База данных недоступна для %s', run_id)
+                    error = Problem('unavailable', 'База данных недоступна')
                 except Exception:
                     logging.exception('Ошибка обработки %s', run_id)
                     error = Problem('failed', 'Ошибка экспертизы')

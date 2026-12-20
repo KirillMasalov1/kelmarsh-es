@@ -47,6 +47,12 @@ def class_ancestors(classes: dict) -> dict[str, tuple[str, ...]]:
     return ancestors_by_class
 
 
+def header_unit(header: str) -> str | None:
+    """Выделить единицу из последних круглых скобок заголовка CSV."""
+    match = re.search(r'\(([^()]+)\)$', header)
+    return match[1] if match else None
+
+
 def load_signals(root: Path, slot_spec: dict) -> tuple[Signal, ...]:
     """Связать физические каналы с картами CSV без дублирования заголовков."""
     catalog = read_mapping(root / 'signals/catalog.yaml')
@@ -74,8 +80,7 @@ def load_signals(root: Path, slot_spec: dict) -> tuple[Signal, ...]:
                 headers.add(nonempty_text(header))
                 source = Source(dataset, release,
                                 f'database/mappings/{path.name}#{column}')
-                match = re.search(r'\(([^()]+)\)$', header)
-                unit = match[1] if match else None
+                unit = header_unit(header)
                 result[key] = Signal(key, header, unit, statistics.pop(key, default_statistic), source)
     require(not statistics, f'Статистика неизвестных каналов {list(statistics)}')
     return tuple(result.values())
