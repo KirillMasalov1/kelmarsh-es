@@ -1,0 +1,14 @@
+Power (kW): power_kw
+Wind speed (m/s): wind_speed_ms
+Wind direction (°): wind_direction_deg
+Rotor speed (RPM): rotor_rpm
+Gear oil temperature (°C): oil_c
+Gear oil inlet pressure (bar): oil_pressure_bar
+Nacelle ambient temperature (°C): ambient_c
+Metal particle count: metal_particles
+Turbine Power setpoint (kW): setpoint_kw
+Energy Export (kWh): export_kwh
+Lost Production Total (kWh): lost_kwh
+Lost Production to Downtime (kWh): downtime_kwh
+Lost Production to Performance (kWh): performance_kwh
+Lost Production to Curtailment (Total) (kWh): curtailment_kwh

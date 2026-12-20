@@ -1,0 +1,8 @@
+Timestamp start: started_at
+Timestamp end: ended_at
+Status: status
+Code: code
+Message: message
+Comment: note
+Service contract category: service_category
+IEC category: iec_category

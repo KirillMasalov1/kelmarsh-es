@@ -1,0 +1,8 @@
+# Исходные оценки поставщика, без подстановки при пропусках
+Energy Theoretical (kWh): theoretical_kwh
+Cascading potential power (kW): potential_kw
+Potential power learned PC (kW): learned_pc_kw
+Potential power reference turbines (kW): reference_kw
+Potential power primary reference turbines (kW): primary_reference_kw
+Potential power secondary reference turbines (kW): secondary_reference_kw
+Cascading potential power for performance (kW): performance_potential_kw

@@ -1,0 +1,81 @@
+"""Ограниченная очередь одного HTTP-процесса и отдельный процесс экспертизы."""
+
+import asyncio
+import logging
+from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
+from functools import cache
+from multiprocessing import get_context
+
+from knowledge.loader import load_bundle
+from sqlalchemy.engine import Engine
+
+from .catalog import Catalog, build_catalog
+from .domain import ContractError, Problem, Report, Request, TaskStatus
+from .engine import run_analysis
+from .postgres_facts import read_assets, read_snapshot, worker_database
+
+
+@cache
+def worker_resources() -> tuple[Catalog, Engine]:
+    """Подготовить локальные ресурсы при первой задаче дочернего процесса."""
+    bundle = load_bundle()
+    database = worker_database()
+    with read_snapshot(database) as connection:
+        assets = read_assets(connection)
+    return build_catalog(bundle, assets), database
+
+
+def process_request(request: Request) -> Report:
+    """Передавать через границу процессов только запрос и компактный результат."""
+    catalog, database = worker_resources()
+    return run_analysis(request, catalog, database)
+
+
+class AnalysisQueue:
+    """Очередь и временные статусы принадлежат одному циклу событий FastAPI."""
+
+    def __init__(self, handler: Callable[[Request], Report] = process_request,
+                 capacity: int = 32, ttl_seconds: float = 300) -> None:
+        self.handler = handler
+        self.capacity = capacity
+        self.ttl_seconds = ttl_seconds
+        self.pending: asyncio.Queue[Request] = asyncio.Queue()
+        self.statuses: dict[str, TaskStatus] = {}
+
+    def submit(self, request: Request) -> TaskStatus | Problem:
+        """Зарезервировать UUID и место до удаления результата по таймеру."""
+        if request.run_id in self.statuses:
+            return Problem('duplicate', 'UUID уже занят')
+        if len(self.statuses) >= self.capacity:
+            return Problem('unavailable', 'Лимит задач исчерпан')
+        status = TaskStatus(request.run_id, 'pending')
+        self.statuses[request.run_id] = status
+        self.pending.put_nowait(request)
+        return status
+
+    async def consume(self) -> None:
+        """Передавать по одной задаче процессу, отсчитывать TTL с завершения."""
+        loop = asyncio.get_running_loop()
+        with ProcessPoolExecutor(max_workers=1, mp_context=get_context('spawn')) as pool:
+            while True:
+                request = await self.pending.get()
+                run_id = request.run_id
+                self.statuses[run_id] = TaskStatus(run_id, 'running')
+                try:
+                    report = await loop.run_in_executor(pool, self.handler, request)
+                except NotImplementedError:
+                    error = Problem('not_implemented', 'Этап экспертизы ещё не реализован')
+                except ContractError:
+                    error = Problem('invalid', 'Запрос несовместим с каталогом')
+                except Exception:
+                    logging.exception('Ошибка обработки %s', run_id)
+                    error = Problem('failed', 'Ошибка экспертизы')
+                else:
+                    self.statuses[run_id] = TaskStatus(run_id, 'completed', report)
+                    del report
+                    error = None
+                if error:
+                    self.statuses[run_id] = TaskStatus(run_id, 'failed', error=error)
+                loop.call_later(self.ttl_seconds, self.statuses.pop, run_id, None)
+                self.pending.task_done()

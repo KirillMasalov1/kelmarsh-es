@@ -1,0 +1,91 @@
+- id: F01
+  title: Выработка и её изменение
+  classes: [Farm, Turbine]
+  entry: both
+  required: [F14]
+  outputs: [observed_energy, coverage, capacity_factor]
+- id: F02
+  title: Недовыработка и возможные объяснения
+  classes: [Farm, Turbine]
+  entry: both
+  required: [F14]
+  outputs: [signed_balance, breakdown_check, explanation]
+  alternatives:
+    - {hypothesis: H_STOP, priority: 10}
+    - {hypothesis: H_LIMIT, priority: 20}
+    - {hypothesis: H_PERFORMANCE, priority: 30}
+- id: F03
+  title: Приоритеты проверок парка
+  classes: [Farm]
+  entry: targeted
+  required: [F02, F06, F08]
+  outputs: [energy_priorities, recurrence_priorities]
+- id: F04
+  title: Хронология событий
+  classes: [Farm, Device]
+  entry: both
+  required: [F14]
+  outputs: [timeline, open_events]
+- id: F05
+  title: Длительность остановок
+  classes: [Farm, Turbine]
+  entry: both
+  required: [F04]
+  outputs: [stop_intervals, duration, unknown_ends]
+- id: F06
+  title: Групповые эпизоды потери связи
+  classes: [Farm, Turbine]
+  entry: both
+  required: [F04]
+  outputs: [affected_devices, recovery_times]
+- id: F07
+  title: Причины низкой мощности при достаточном ветре
+  classes: [Turbine]
+  entry: both
+  required: [F14]
+  outputs: [power_deficit, explanation]
+  alternatives:
+    - {hypothesis: H_STOP, priority: 10}
+    - {hypothesis: H_LIMIT, priority: 20}
+    - {hypothesis: H_WIND, priority: 30}
+- id: F08
+  title: Повторы и изменение частоты сообщений
+  classes: [Farm, Turbine]
+  entry: both
+  required: [F04]
+  outputs: [recurrences, frequency_change]
+- id: F09
+  title: Температурные отклонения редуктора
+  classes: [Farm, Turbine, Gearbox, Lubrication]
+  entry: both
+  required: [F14]
+  outputs: [comparable_hours, temperature_series]
+- id: F10
+  title: Сопутствующие признаки нагрева масла
+  classes: [Turbine, Gearbox, Lubrication]
+  entry: targeted
+  required: [F09]
+  outputs: [pressure_change, particle_observations]
+- id: F11
+  title: Сравнение мощности по диапазонам ветра
+  classes: [Farm, Turbine]
+  entry: targeted
+  required: [F14]
+  outputs: [power_bins, sample_sizes]
+- id: F12
+  title: Зависимость отставания от направления ветра
+  classes: [Farm, Turbine]
+  entry: targeted
+  required: [F11]
+  outputs: [sector_comparison, controls]
+- id: F13
+  title: Сверка отдачи парка с сетевым счётчиком
+  classes: [Farm]
+  entry: both
+  required: [F14]
+  outputs: [common_intervals, energy_difference]
+- id: F14
+  title: Пригодность данных для анализа
+  classes: [Farm, Device, Component]
+  entry: both
+  outputs: [coverage, exclusions]

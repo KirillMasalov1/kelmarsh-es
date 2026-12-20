@@ -1,0 +1,5 @@
+GMS Current (A): current_a
+GMS Voltage (V): voltage_v
+GMS Grid frequency (Hz): frequency_hz
+GMS Energy Export (kWh): export_kwh
+GMS Energy Import (kWh): import_kwh

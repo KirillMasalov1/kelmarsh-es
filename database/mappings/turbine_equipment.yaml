@@ -1,0 +1,61 @@
+# Ветер, ориентация и гондола
+Wind speed Sensor 1 (m/s): wind_sensor_1_ms
+Wind speed Sensor 2 (m/s): wind_sensor_2_ms
+Vane position 1+2 (°): vane_deg
+Nacelle position (°): nacelle_deg
+Yaw bearing angle (°): yaw_bearing_deg
+Cable windings from calibration point: cable_windings
+Nacelle temperature (°C): nacelle_c
+
+# Ротор, вал, редуктор и система смазки
+Hub temperature (°C): hub_c
+Rotor bearing temp (°C): rotor_bearing_c
+Front bearing temperature (°C): front_bearing_c
+Rear bearing temperature (°C): rear_bearing_c
+Gearbox speed (RPM): gearbox_rpm
+Gear oil inlet temperature (°C): oil_inlet_c
+Gear oil pump pressure (bar): oil_pump_bar
+
+# Лопасти и оси приводов
+Blade angle (pitch position) A (°): pitch_a_deg
+Blade angle (pitch position) B (°): pitch_b_deg
+Blade angle (pitch position) C (°): pitch_c_deg
+Temperature motor axis 1 (°C): motor_axis_1_c
+Temperature motor axis 2 (°C): motor_axis_2_c
+Temperature motor axis 3 (°C): motor_axis_3_c
+Motor current axis 1 (A): motor_axis_1_a
+Motor current axis 2 (A): motor_axis_2_a
+Motor current axis 3 (A): motor_axis_3_a
+
+# Генератор и преобразование энергии
+Generator RPM (RPM): generator_rpm
+Stator temperature 1 (°C): stator_1_c
+Generator bearing front temperature (°C): generator_front_bearing_c
+Generator bearing rear temperature (°C): generator_rear_bearing_c
+Ambient temperature (converter) (°C): converter_inlet_c
+Transformer temperature (°C): transformer_c
+Transformer cell temperature (°C): transformer_cell_c
+CPU temperature (°C): cpu_c
+Temp. top box (°C): top_box_c
+
+# Исходное обозначение единицы ускорения сохранено без пересчёта
+Drive train acceleration (mm/ss): drivetrain_acceleration
+Tower Acceleration X (mm/ss): tower_acceleration_x
+Tower Acceleration y (mm/ss): tower_acceleration_y
+
+# Электрические величины и энергия за интервал
+Grid frequency (Hz): grid_frequency_hz
+Grid voltage (V): grid_voltage_v
+Grid current (A): grid_current_a
+Voltage L1 / U (V): voltage_l1_v
+Voltage L2 / V (V): voltage_l2_v
+Voltage L3 / W (V): voltage_l3_v
+Current L1 / U (A): current_l1_a
+Current L2 / V (A): current_l2_a
+Current L3 / W (A): current_l3_a
+Power factor (cosphi): power_factor
+Apparent power (kVA): apparent_power_kva
+Reactive power (kvar): reactive_power_kvar
+Energy Import (kWh): import_kwh
+Reactive Energy Export (kvarh): reactive_export_kvarh
+Reactive Energy Import (kvarh): reactive_import_kvarh

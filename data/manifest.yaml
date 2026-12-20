@@ -1,0 +1,35 @@
+Kelmarsh_Grid_Meter_4458.zip:
+  size: 1723178
+  md5: 2696caad88ea08ac22e5fa00da9c3c46
+  url: https://zenodo.org/api/records/16807551/files/Kelmarsh_Grid_Meter_4458.zip/content
+  group: base
+Kelmarsh_WT_static.csv:
+  size: 807
+  md5: af3a038f0f7fddfc1608ad0bfc8cf5ba
+  url: https://zenodo.org/api/records/16807551/files/Kelmarsh_WT_static.csv/content
+  group: base
+Kelmarsh_SCADA_2022_4457.zip:
+  size: 485620228
+  md5: b695d2b21cd5a236b2e690e0a43df5ab
+  url: https://zenodo.org/api/records/16807551/files/Kelmarsh_SCADA_2022_4457.zip/content
+  group: base
+Kelmarsh_SCADA_2021_4456.zip:
+  size: 467454435
+  md5: 4e0ef3d65f067fd3d8f3d30e79ab01ae
+  url: https://zenodo.org/api/records/16807551/files/Kelmarsh_SCADA_2021_4456.zip/content
+  group: extra
+Kelmarsh_WT_dataSignalMapping.csv:
+  size: 3150
+  md5: ca8fe399ab15ae7111d3214c632efd36
+  url: https://zenodo.org/api/records/16807551/files/Kelmarsh_WT_dataSignalMapping.csv/content
+  group: base
+Kelmarsh_SCADA_2018_3084.zip:
+  size: 262157463
+  md5: 972e5280172216a5fe76dcab19c741b0
+  url: https://zenodo.org/api/records/16807551/files/Kelmarsh_SCADA_2018_3084.zip/content
+  group: extra
+Kelmarsh_PMU_4459.zip:
+  size: 100032358
+  md5: 10b5caa4ac9c65de60d186efe8bdc8f7
+  url: https://zenodo.org/api/records/16807551/files/Kelmarsh_PMU_4459.zip/content
+  group: extra

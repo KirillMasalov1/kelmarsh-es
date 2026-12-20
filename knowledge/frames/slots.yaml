@@ -1,0 +1,297 @@
+version: 2
+value_type: number
+step_seconds: 600
+sources:
+  turbine_measurements:
+    Turbine:
+      wind_speed_ms: wind_speed_ms
+      wind_direction_deg: wind_direction_deg
+      wind_sensor_1_ms: wind_sensor_1_ms
+      wind_sensor_2_ms: wind_sensor_2_ms
+      vane_deg: vane_deg
+      ambient_c: ambient_c
+      power_kw: power_kw
+      export_kwh: export_kwh
+      import_kwh: import_kwh
+      reactive_export_kvarh: reactive_export_kvarh
+      reactive_import_kvarh: reactive_import_kvarh
+      reactive_power_kvar: reactive_power_kvar
+      apparent_power_kva: apparent_power_kva
+      power_factor: power_factor
+      lost_kwh: lost_kwh
+      downtime_kwh: downtime_kwh
+      performance_kwh: performance_kwh
+      curtailment_kwh: curtailment_kwh
+      grid_frequency_hz: grid_frequency_hz
+      grid_voltage_v: grid_voltage_v
+      grid_current_a: grid_current_a
+      voltage_l1_v: voltage_l1_v
+      voltage_l2_v: voltage_l2_v
+      voltage_l3_v: voltage_l3_v
+      current_l1_a: current_l1_a
+      current_l2_a: current_l2_a
+      current_l3_a: current_l3_a
+      theoretical_kwh: theoretical_kwh
+      potential_kw: potential_kw
+      learned_pc_kw: learned_pc_kw
+      reference_kw: reference_kw
+      primary_reference_kw: primary_reference_kw
+      secondary_reference_kw: secondary_reference_kw
+      performance_potential_kw: performance_potential_kw
+    Rotor:
+      rotor_rpm: rotor_rpm
+      rotor_bearing_c: rotor_bearing_c
+    Hub:
+      hub_c: hub_c
+    Blade:
+      pitch_deg: {A: pitch_a_deg, B: pitch_b_deg, C: pitch_c_deg}
+    MotorAxis:
+      temperature_c: {"1": motor_axis_1_c, "2": motor_axis_2_c, "3": motor_axis_3_c}
+      current_a: {"1": motor_axis_1_a, "2": motor_axis_2_a, "3": motor_axis_3_a}
+    Drivetrain:
+      drivetrain_acceleration: drivetrain_acceleration
+    Shaft:
+      front_bearing_c: front_bearing_c
+      rear_bearing_c: rear_bearing_c
+    Gearbox:
+      gearbox_rpm: gearbox_rpm
+    Lubrication:
+      oil_c: oil_c
+      oil_inlet_c: oil_inlet_c
+      oil_pressure_bar: oil_pressure_bar
+      oil_pump_bar: oil_pump_bar
+      metal_particles: metal_particles
+    Generator:
+      generator_rpm: generator_rpm
+      stator_1_c: stator_1_c
+      generator_front_bearing_c: generator_front_bearing_c
+      generator_rear_bearing_c: generator_rear_bearing_c
+    Nacelle:
+      nacelle_c: nacelle_c
+      nacelle_deg: nacelle_deg
+    YawSystem:
+      yaw_bearing_deg: yaw_bearing_deg
+      cable_windings: cable_windings
+    Converter:
+      converter_inlet_c: converter_inlet_c
+    Transformer:
+      transformer_c: transformer_c
+      transformer_cell_c: transformer_cell_c
+    ControlSystem:
+      setpoint_kw: setpoint_kw
+      cpu_c: cpu_c
+      top_box_c: top_box_c
+    Tower:
+      tower_acceleration_x: tower_acceleration_x
+      tower_acceleration_y: tower_acceleration_y
+  meter_measurements:
+    GridMeter:
+      export_kwh: export_kwh
+      net_kwh: net_kwh
+      availability: availability
+  pmu_measurements:
+    PMUDevice:
+      current_a: current_a
+      voltage_v: voltage_v
+      frequency_hz: frequency_hz
+      export_kwh: export_kwh
+      import_kwh: import_kwh
+provider_estimates:
+  turbine_measurements:
+    - lost_kwh
+    - downtime_kwh
+    - performance_kwh
+    - curtailment_kwh
+    - theoretical_kwh
+    - potential_kw
+    - learned_pc_kw
+    - reference_kw
+    - primary_reference_kw
+    - secondary_reference_kw
+    - performance_potential_kw
+calculations:
+  backend.losses.calculate_losses:
+    owner: Turbine
+    version: F02.audit.v1
+    slots:
+      candidate_kw: kW
+      calculated_theoretical_kwh: kWh
+      calculated_loss_kwh: kWh
+      cascade_residual_kw: kW
+      energy_residual_kwh: kWh
+      loss_residual_kwh: kWh
+      positive_kwh: kWh
+      negative_kwh: kWh
+  turbine_monthly_facts:
+    owner: Turbine
+    version: F01.monthly.v1
+    slots:
+      observed_mwh: MWh
+      capacity_factor: "1"
+  # Производные факты этапа 8
+  F01.features.v1:
+    owner: Turbine
+    version: F01.features.v1
+    slots:
+      present: count
+      expected: count
+  F02.features.v1:
+    owner: Turbine
+    version: F02.features.v1
+    slots:
+      absolute_residual_kwh: kWh
+  F03.features.v1:
+    owner: Farm
+    version: F03.features.v1
+    slots:
+      rank_changes: count
+      shared_leaders: count
+  F04.features.v1:
+    owner: Turbine
+    version: F04.features.v1
+    slots:
+      unknown_ends: count
+  F05.features.v1:
+    owner: Turbine
+    version: F05.features.v1
+    slots:
+      union_seconds: s
+  F06.features.v1:
+    owner: Farm
+    version: F06.features.v1
+    slots:
+      devices: count
+      spread: s
+  F08.features.v1:
+    owner: Turbine
+    version: F08.features.v1
+    slots:
+      peak_stops: count
+  F09.features.v1:
+    owner: Turbine
+    version: F09.features.v1
+    slots:
+      run_length: count
+  F10.features.v1:
+    owner: Turbine
+    version: F10.features.v1
+    slots:
+      pressure_delta: bar
+  F11.features.v1:
+    owner: Turbine
+    version: F11.features.v1
+    slots:
+      median_delta: kW
+  F12.features.v1:
+    owner: Turbine
+    version: F12.features.v1
+    slots:
+      sector_delta: kW
+      control_delta: kW
+  F13.features.v1:
+    owner: Farm
+    version: F13.features.v1
+    slots:
+      common: count
+  F14.features.v1:
+    owner: Device
+    version: F14.features.v1
+    slots:
+      present: count
+      expected: count
+lineage:
+  backend.losses.calculate_losses:
+    inputs: [turbine_measurements]
+    columns: [power_kw, potential_kw, learned_pc_kw, primary_reference_kw,
+              secondary_reference_kw, theoretical_kwh, lost_kwh]
+    key: [device_id, measured_at]
+    period: interval
+    step_seconds: 600
+  turbine_monthly_facts:
+    inputs: [turbine_measurements, turbines]
+    key: [device_id, start_utc]
+    period: calendar_month
+    end: end_utc
+    coverage: [expected, recorded, present, aligned]
+  # Источники производных фактов этапа 8
+  F01.features.v1:
+    inputs: [turbine_monthly_facts]
+    period: period
+    key: [object_id, start_utc, end_utc, comparison_context]
+  F02.features.v1:
+    inputs: [turbine_measurements]
+    columns: [lost_kwh, performance_kwh, downtime_kwh, curtailment_kwh]
+    period: interval
+    key: [object_id, start_utc, end_utc, comparison_context]
+  F03.features.v1:
+    inputs: [turbine_measurements, events]
+    period: period
+    key: [object_id, start_utc, end_utc, comparison_context]
+  F04.features.v1:
+    inputs: [events]
+    period: period
+    key: [object_id, start_utc, end_utc, comparison_context]
+  F05.features.v1:
+    inputs: [events]
+    period: period
+    key: [object_id, start_utc, end_utc, comparison_context]
+  F06.features.v1:
+    inputs: [events]
+    period: episode
+    key: [object_id, start_utc, end_utc, comparison_context]
+  F08.features.v1:
+    inputs: [events]
+    period: period
+    key: [object_id, start_utc, end_utc, comparison_context]
+  F09.features.v1:
+    inputs: [turbine_measurements, turbines]
+    columns: [power_kw, rotor_rpm, ambient_c, oil_c]
+    period: episode
+    key: [object_id, start_utc, end_utc, comparison_context]
+  F10.features.v1:
+    inputs: [turbine_measurements]
+    columns: [rotor_rpm, oil_pressure_bar, metal_particles]
+    period: episode
+    key: [object_id, start_utc, end_utc, comparison_context]
+  F11.features.v1:
+    inputs: [turbine_measurements, turbines]
+    columns: [power_kw, wind_sensor_2_ms, wind_speed_ms]
+    period: period
+    key: [object_id, start_utc, end_utc, comparison_context]
+  F12.features.v1:
+    inputs: [turbine_measurements, turbines]
+    columns: [power_kw, wind_sensor_2_ms, wind_direction_deg]
+    period: period
+    key: [object_id, start_utc, end_utc, comparison_context]
+  F13.features.v1:
+    inputs: [turbine_measurements, meter_measurements]
+    columns: [export_kwh]
+    period: period
+    key: [object_id, start_utc, end_utc, comparison_context]
+  F14.features.v1:
+    inputs: [turbine_measurements, meter_measurements]
+    period: period
+    key: [object_id, start_utc, end_utc, comparison_context]
+static:
+  Farm:
+    name: {type: text, source: turbines.farm, required: true}
+  Device:
+    title: {type: text, source: devices.title, required: true}
+    kind: {type: text, source: devices.kind, required: true}
+  Turbine:
+    alias: {type: text, source: turbines.alias}
+    serial_number: {type: text, source: turbines.serial_number}
+    manufacturer: {type: text, source: turbines.manufacturer}
+    model: {type: text, source: turbines.model}
+    country: {type: text, source: turbines.country}
+    commissioned: {type: text, source: turbines.commissioned, format: YYYY-MM-DD}
+    rated_kw: {type: number, source: turbines.rated_kw, unit: kW}
+    height_m: {type: number, source: turbines.height_m, unit: m}
+    diameter_m: {type: number, source: turbines.diameter_m, unit: m}
+    elevation_m: {type: number, source: turbines.elevation_m, unit: m}
+    latitude: {type: number, source: turbines.latitude, unit: deg}
+    longitude: {type: number, source: turbines.longitude, unit: deg}
+  Blade:
+    position: {type: text, source: positions.Blade, required: true}
+  MotorAxis:
+    position: {type: text, source: positions.MotorAxis, required: true}

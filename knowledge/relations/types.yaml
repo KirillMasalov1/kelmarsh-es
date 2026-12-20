@@ -1,0 +1,11 @@
+version: 1
+# count задаёт число исходящих связей на субъекта в указанной области.
+predicates:
+  IS_A: {from: class, to: class, count: "0..1", acyclic: true}
+  INSTANCE_OF: {from: instance, to: class, count: "1", acyclic: true}
+  PART_OF: {from: physical_child, to: physical_owner, count: "1", acyclic: true}
+  CHARACTERIZED_BY: {from: physical_object, to: Signal, count: "0..*", acyclic: true}
+  ACTS_ON: {from: PitchSystem, to: Blade, count: "1..*", acyclic: true}
+# Правило сборки прямых рёбер экземпляров в пределах одной турбины.
+links:
+  - {model: MM92, subject: pitch, predicate: ACTS_ON, target: "rotor/blade/{position}"}

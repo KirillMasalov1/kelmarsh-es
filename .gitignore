@@ -1,0 +1,35 @@
+# Локальные настройки и секреты
+.env
+.env.*
+!.env.example
+*.local.md
+/knowledge-review.local/
+
+# Python и результаты проверок
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+
+# Архивы Kelmarsh и локальные выгрузки PostgreSQL
+/data/archives/
+/data/exports/
+*.dump
+*.sql.gz
+
+# Клиентские зависимости и сборка
+node_modules/
+/frontend/dist/
+
+# Редакторы, ОС и журналы
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log

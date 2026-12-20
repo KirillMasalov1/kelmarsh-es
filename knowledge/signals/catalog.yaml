@@ -1,0 +1,22 @@
+version: 1
+dataset: Kelmarsh
+release: v4
+# Исходные названия и единицы читаются из карт импорта.
+tables:
+  turbine_measurements: [turbine, turbine_equipment, turbine_potential]
+  meter_measurements: [meter]
+  pmu_measurements: [pmu]
+# Без подтверждённой статистики сохраняем исходное значение за интервал.
+default: reported
+statistics:
+  mean: [turbine_measurements.power_kw]
+  interval_energy:
+    - turbine_measurements.export_kwh
+    - turbine_measurements.import_kwh
+    - turbine_measurements.reactive_export_kvarh
+    - turbine_measurements.reactive_import_kvarh
+    - meter_measurements.export_kwh
+    - meter_measurements.net_kwh
+    - pmu_measurements.export_kwh
+    - pmu_measurements.import_kwh
+  setpoint: [turbine_measurements.setpoint_kw]

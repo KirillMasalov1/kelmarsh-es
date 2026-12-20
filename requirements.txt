@@ -1,0 +1,6 @@
+psycopg[binary]==3.3.10
+PyYAML==6.0.5
+SQLAlchemy==2.0.59
+fastapi==0.168.3
+uvicorn==0.58.0
+httpx==0.29.0

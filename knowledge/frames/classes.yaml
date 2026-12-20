@@ -1,0 +1,67 @@
+version: 1
+# Единственный прямой родитель. Корни имеют значение null.
+parents:
+  Farm: null
+  Device: null
+  Turbine: Device
+  MM92: Turbine
+  GridMeter: Device
+  PMUDevice: Device
+  Component: null
+  Rotor: Component
+  Hub: Component
+  Blade: Component
+  PitchSystem: Component
+  MotorAxis: Component
+  Drivetrain: Component
+  Shaft: Component
+  Gearbox: Component
+  Lubrication: Component
+  Generator: Component
+  Nacelle: Component
+  YawSystem: Component
+  Converter: Component
+  Transformer: Component
+  ControlSystem: Component
+  Tower: Component
+  Signal: null
+  TemporalConcept: null
+  Event: TemporalConcept
+  OperatingMode: TemporalConcept
+  Situation: TemporalConcept
+  Hypothesis: TemporalConcept
+
+# Каждый ключ типа devices.kind определяет базовый класс.
+devices:
+  turbine: Turbine
+  meter: GridMeter
+  pmu: PMUDevice
+models:
+  MM92: {manufacturer: Senvion, model: MM92, base: Turbine}
+farm: {id: farm/kelmarsh, name: Kelmarsh}
+
+# Имена позиций относительно непосредственного владельца.
+parts:
+  MM92:
+    rotor: Rotor
+    pitch: PitchSystem
+    axis: MotorAxis
+    drivetrain: Drivetrain
+    generator: Generator
+    nacelle: Nacelle
+    yaw: YawSystem
+    converter: Converter
+    transformer: Transformer
+    control: ControlSystem
+    tower: Tower
+  Rotor:
+    hub: Hub
+    blade: Blade
+  Drivetrain:
+    shaft: Shaft
+    gearbox: Gearbox
+  Gearbox:
+    lubrication: Lubrication
+positions:
+  Blade: [A, B, C]
+  MotorAxis: ["1", "2", "3"]

@@ -1,0 +1,79 @@
+schema: 1
+rules:
+  - id: LOSS.R01
+    version: "2"
+    goal: F02
+    description: Сравнить фактическую мощность с потенциальной
+    source: {name: Kelmarsh ES, version: "1", locator: docs/potential.md}
+    scope: {class: Turbine, window: interval, step_seconds: 600}
+    inputs:
+      actual: turbine_measurements.power_kw
+      potential: turbine_measurements.potential_kw
+    parameters: {}
+    condition:
+      gt: [{fact: actual}, {fact: potential}]
+    outcomes:
+      matched:
+        - emit: {key: F02.above_model, value: true}
+        - finding:
+            kind: observation
+            text: Фактическая мощность выше расчётного ориентира.
+      unmatched: []
+      insufficient:
+        - finding:
+            kind: limitation
+            text: Недостаточно пригодных значений для проверки превышения ориентира.
+      conflict:
+        - finding:
+            kind: limitation
+            text: Входные данные противоречат друг другу. Проверьте источники.
+  - id: LOSS.R02
+    version: "1"
+    goal: F02
+    description: Выделить зарегистрированную компоненту простоя
+    source: {name: Kelmarsh ES, version: "1", locator: docs/rule-catalog.md}
+    scope: {class: Turbine, window: interval, step_seconds: 600}
+    inputs:
+      downtime: turbine_measurements.downtime_kwh
+    parameters:
+      zero:
+        value: 0
+        unit: kWh
+        source: {name: Kelmarsh ES, version: "1", locator: docs/rule-catalog.md}
+    condition:
+      gt: [{fact: downtime}, {param: zero}]
+    outcomes:
+      matched:
+        - emit: {key: F02.downtime_recorded, value: true}
+        - evidence: {hypothesis: H_STOP, direction: support}
+        - finding:
+            kind: observation
+            text: Поставщик отнёс часть потерь к простою. Требуется сверка с журналом.
+      unmatched: []
+      insufficient: []
+      conflict: []
+  - id: LOSS.R03
+    version: "1"
+    goal: F02
+    description: Выделить зарегистрированную компоненту ограничения
+    source: {name: Kelmarsh ES, version: "1", locator: docs/rule-catalog.md}
+    scope: {class: Turbine, window: interval, step_seconds: 600}
+    inputs:
+      curtailment: turbine_measurements.curtailment_kwh
+    parameters:
+      zero:
+        value: 0
+        unit: kWh
+        source: {name: Kelmarsh ES, version: "1", locator: docs/rule-catalog.md}
+    condition:
+      gt: [{fact: curtailment}, {param: zero}]
+    outcomes:
+      matched:
+        - emit: {key: F02.curtailment_recorded, value: true}
+        - evidence: {hypothesis: H_LIMIT, direction: support}
+        - finding:
+            kind: observation
+            text: Поставщик отнёс часть потерь к ограничению мощности. Требуется сверка с журналом.
+      unmatched: []
+      insufficient: []
+      conflict: []

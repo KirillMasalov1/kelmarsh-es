@@ -1,0 +1,23 @@
+import type { Option, Problem, Report, Request, Scope, TaskStatus } from './messages';
+
+/** Ошибки API возвращаются как Problem, транспортные сбои отклоняют Promise. */
+export interface Client {
+  objects(): Promise<ReadonlyArray<Option> | Problem>;
+  goals(scope: Scope): Promise<ReadonlyArray<Option> | Problem>;
+  submit(request: Request): Promise<TaskStatus | Problem>;
+  retrieve(run_id: string): Promise<TaskStatus | Problem>;
+}
+
+/** Состояние одного экрана. При смене объекта устаревший ответ отбрасывается. */
+export type ViewState =
+  | { status: 'idle' }
+  | { status: 'loading'; run_id: string }
+  | { status: 'ready'; report: Report }
+  | { status: 'failed'; error: Problem };
+
+/** Отображение полученных данных и навигация по основаниям заключений. */
+export interface AnalysisView {
+  showOptions(objects: ReadonlyArray<Option>, goals: ReadonlyArray<Option>): void;
+  render(state: ViewState): void;
+  showEvidence(report: Report, decision_id: string): void;
+}
