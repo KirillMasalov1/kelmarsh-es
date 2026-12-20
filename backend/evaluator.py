@@ -134,19 +134,10 @@ class RuleEvaluator:
     def evaluate(
         self, check: Check, rule: Rule, memory: Memory, catalog: Catalog,
     ) -> Evaluation:
-        """Проверить класс и его предков, затем применить продукцию каталога."""
+        """Получить класс объекта и его предков из каталога, затем применить продукцию."""
         production = catalog.production(rule)
         if production.rule != rule:
             raise ContractError('Версия правила не совпадает с каталогом')
-        current = check.scope.object_id
-        classes = []
-        while True:
-            links = catalog.relations(current, 'IS_A' if classes else 'INSTANCE_OF')
-            if not links and classes:
-                break
-            if len(links) != 1 or links[0].target in classes:
-                raise ContractError('Неоднозначная или циклическая цепочка классов')
-            current = links[0].target
-            classes.append(current)
+        classes = catalog.classes(check.scope.object_id)
         return evaluate_production(production, check, memory.facts,
-                                   object_class=classes[0], ancestors=tuple(classes[1:]))
+                                   object_class=classes[0], ancestors=classes[1:])

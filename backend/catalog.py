@@ -1,18 +1,70 @@
 """Каталог знаний и доступ к применимым правилам."""
 
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, datetime
 
-from knowledge.definitions import Bundle, Production
+from knowledge.definitions import Bundle, Goal, Model, Production, Schema
 
-from .domain import Check, Frame, Mode, Relation, Rule, Scope, Source
+from .domain import (
+    Check, ContractError, Frame, Mode, Property, Relation, Rule, Scope, Slot, Source,
+)
+
+_VALUE_TYPES = {
+    'text': str, 'number': (int, float), 'boolean': bool, 'timestamp': datetime,
+}
 
 
 @dataclass(frozen=True, slots=True)
 class Catalog:
-    """Согласованная версия модели объектов и знаний на время запуска."""
+    """Согласованная версия модели объектов и знаний на время запуска.
+
+    bundle задаёт классы, сигналы, цели и правила. assets содержит экземпляры
+    устройств с паспортами и узлы их моделей, links — прямые связи этих
+    экземпляров. Индексы строятся при создании и отклоняют повтор ID и связи
+    с неизвестными концами. Каталог неизменяем и не обращается к БД.
+    """
 
     bundle: Bundle
     assets: tuple[Frame, ...]
+    links: tuple[Relation, ...] = ()
+    _frames: dict[str, Frame] = field(init=False, repr=False, compare=False)
+    _outgoing: dict[tuple[str, str], tuple[Relation, ...]] = field(
+        init=False, repr=False, compare=False)
+    _incoming: dict[tuple[str, str], tuple[Relation, ...]] = field(
+        init=False, repr=False, compare=False)
+    _goals: dict[str, Goal] = field(init=False, repr=False, compare=False)
+    _productions: dict[tuple[str, str], Production] = field(
+        init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        frames: dict[str, Frame] = {}
+        for frame in (*self.bundle.frames, *self.assets):
+            if frame.id in frames:
+                raise ContractError(f'Повтор ID фрейма {frame.id}')
+            frames[frame.id] = frame
+        outgoing: defaultdict[tuple[str, str], list[Relation]] = defaultdict(list)
+        incoming: defaultdict[tuple[str, str], list[Relation]] = defaultdict(list)
+        for edge in (*self.bundle.relations, *self.links):
+            if edge.subject not in frames or edge.target not in frames:
+                raise ContractError(f'Связь {edge.predicate} ведёт к неизвестному объекту: '
+                                    f'{edge.subject} → {edge.target}')
+            outgoing[edge.subject, edge.predicate].append(edge)
+            incoming[edge.target, edge.predicate].append(edge)
+        productions = {}
+        for production in self.bundle.productions:
+            key = production.rule.id, production.rule.version
+            if key in productions:
+                raise ContractError(f'Повтор правила {key[0]} версии {key[1]}')
+            productions[key] = production
+        for name, value in (
+            ('_frames', frames),
+            ('_outgoing', {key: tuple(edges) for key, edges in outgoing.items()}),
+            ('_incoming', {key: tuple(edges) for key, edges in incoming.items()}),
+            ('_goals', {goal.id: goal for goal in self.bundle.goals}),
+            ('_productions', productions),
+        ):
+            object.__setattr__(self, name, value)
 
     def version(self) -> Source:
         """Вернуть идентификатор и версию загруженного набора знаний."""
@@ -20,29 +72,181 @@ class Catalog:
 
     def frame(self, object_id: str) -> Frame:
         """Получить фрейм по ID или вызвать ContractError для неизвестного ID."""
-        raise NotImplementedError
+        try:
+            return self._frames[object_id]
+        except KeyError:
+            raise ContractError(f'Неизвестный объект {object_id}') from None
 
     def relations(self, object_id: str, predicate: str) -> tuple[Relation, ...]:
         """Вернуть исходящие связи заданного типа без транзитивного замыкания."""
-        raise NotImplementedError
+        self.frame(object_id)
+        return self._outgoing.get((object_id, predicate), ())
 
     def incoming(self, object_id: str, predicate: str) -> tuple[Relation, ...]:
         """Вернуть прямые связи с указанной целью без изменения их направления."""
-        raise NotImplementedError
+        self.frame(object_id)
+        return self._incoming.get((object_id, predicate), ())
+
+    def classes(self, object_id: str) -> tuple[str, ...]:
+        """Вернуть класс экземпляра и его предков от конкретного к общему."""
+        links = self.relations(object_id, 'INSTANCE_OF')
+        if len(links) != 1:
+            raise ContractError(f'Объект {object_id} должен иметь ровно один класс')
+        chain = [links[0].target]
+        while parents := self.relations(chain[-1], 'IS_A'):
+            if len(parents) != 1 or parents[0].target in chain:
+                raise ContractError(f'Неоднозначная или циклическая цепочка {chain[-1]}')
+            chain.append(parents[0].target)
+        return tuple(chain)
 
     def checks(self, scope: Scope, mode: Mode) -> tuple[Check, ...]:
-        """Перечислить доступные начальные проверки для объекта и периода."""
-        raise NotImplementedError
+        """Перечислить доступные начальные проверки для объекта и периода.
+
+        Целевой режим допускает цели с входом both и targeted, комплексный
+        только both. Внутренние цели запускаются из следующих проверок.
+        Порядок совпадает с каталогом целей.
+        """
+        chain = set(self.classes(scope.object_id))
+        entries = {'both'} if mode == Mode.COMPREHENSIVE else {'both', 'targeted'}
+        return tuple(
+            Check(goal.id, scope) for goal in self.bundle.goals
+            if goal.entry in entries and not chain.isdisjoint(goal.classes)
+        )
 
     def production(self, rule: Rule) -> Production:
         """Найти операцию и разрешённые выходы по ID и версии правила."""
-        raise NotImplementedError
+        try:
+            return self._productions[rule.id, rule.version]
+        except KeyError:
+            raise ContractError(f'Неизвестное правило {rule.id} версии {rule.version}') from None
 
     def rules(self, check: Check) -> tuple[Rule, ...]:
-        """Вернуть применимые правила в порядке зависимостей без циклов."""
-        raise NotImplementedError
+        """Вернуть применимые правила в порядке зависимостей без циклов.
+
+        Порядок поставки Bundle уже учитывает зависимости между правилами,
+        поэтому он сохраняется. Правила других классов объекта пропускаются.
+        """
+        if check.goal not in self._goals:
+            raise ContractError(f'Неизвестная цель {check.goal}')
+        chain = self.classes(check.scope.object_id)
+        return tuple(
+            production.rule for production in self.bundle.productions
+            if production.rule.goal == check.goal
+            and (production.program is None or production.program.owner in chain)
+        )
+
+
+def _check_properties(device: Frame, chain: tuple[str, ...], schema: Schema,
+                      slots: dict[tuple[str, str], Slot]) -> None:
+    """Сверить паспорт устройства с объявленными статическими слотами."""
+    attributes = {attribute.key: attribute for attribute in schema.attributes
+                  if attribute.owner in chain}
+    keys = [prop.key for prop in device.properties]
+    if len(set(keys)) != len(keys):
+        raise ContractError(f'{device.id}: повтор паспортного свойства')
+    for prop in device.properties:
+        attribute = attributes.get(prop.key)
+        if attribute is None:
+            raise ContractError(f'{device.id}: неизвестное паспортное свойство {prop.key}')
+        slot = slots[attribute.owner, attribute.key]
+        if (not isinstance(prop.value, _VALUE_TYPES[slot.value_type])
+                or (isinstance(prop.value, bool) and slot.value_type != 'boolean')
+                or prop.unit != slot.unit):
+            raise ContractError(f'{device.id}: неверный тип или единица {prop.key}')
+        if attribute.format == 'YYYY-MM-DD' and not _is_iso_date(prop.value):
+            raise ContractError(f'{device.id}: неверная дата {prop.key}')
+    for attribute in attributes.values():
+        if attribute.required and attribute.key not in keys:
+            raise ContractError(f'{device.id}: нет обязательного свойства {attribute.key}')
+
+
+def _is_iso_date(value: str) -> bool:
+    """Принять только календарную дату в точном формате YYYY-MM-DD."""
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def _device_class(device: Frame, schema: Schema) -> tuple[str, Model | None, Property]:
+    """Выбрать класс по виду устройства, а при известной модели по изготовителю и модели.
+
+    Returns:
+        Класс экземпляра, шаблон модели или None и свойство, на котором основан класс.
+    """
+    props = {prop.key: prop for prop in device.properties}
+    kind = props.get('kind')
+    base = dict(schema.devices).get(kind.value) if kind else None
+    if base is None:
+        raise ContractError(f'{device.id}: неизвестный вид устройства')
+    manufacturer, model_name = (props.get(key) for key in ('manufacturer', 'model'))
+    identity = (manufacturer and manufacturer.value, model_name and model_name.value)
+    model = next((template for template in schema.models
+                  if (template.manufacturer, template.model) == identity), None)
+    if model and model.base != base:
+        raise ContractError(f'{device.id}: модель {model.class_id} несовместима с видом')
+    return (model.class_id, model, props['model']) if model else (base, None, kind)
 
 
 def build_catalog(bundle: Bundle, assets: tuple[Frame, ...]) -> Catalog:
-    """Связать паспорта с классами и проверить уникальность ID и привязки слотов."""
-    raise NotImplementedError('Привязка паспортов к БЗ')
+    """Связать паспорта с классами и проверить уникальность ID и привязки слотов.
+
+    Для каждого устройства добавляются INSTANCE_OF, PART_OF к парку и
+    CHARACTERIZED_BY к его каналам. Для известной модели разворачиваются узлы
+    с ID вида «устройство/путь» и связи шаблона. Неизвестная модель остаётся
+    базовым классом без узлов. Паспортные свойства сверяются со слотами.
+
+    Raises:
+        ContractError: Bundle без схемы, повтор ID, неизвестный вид устройства,
+            несовместимое или недостающее паспортное свойство, неизвестный канал.
+    """
+    schema = bundle.schema
+    if schema is None:
+        raise ContractError('Для каталога нужна схема физической модели')
+    farms = [edge.subject for edge in bundle.relations
+             if edge.predicate == 'INSTANCE_OF' and edge.target == 'Farm']
+    if len(farms) != 1:
+        raise ContractError('В поставке должен быть ровно один парк')
+    parents = {edge.subject: edge.target for edge in bundle.relations if edge.predicate == 'IS_A'}
+    class_slots = {frame.id: frame.slots for frame in bundle.frames if frame.kind == 'class'}
+    slots = {(owner, slot.key): slot for owner, items in class_slots.items() for slot in items}
+    signals = {signal.key: signal for signal in bundle.signals}
+    origin = Source(bundle.version.name, bundle.version.version, 'frames/classes.yaml')
+
+    def ancestors(class_id: str) -> tuple[str, ...]:
+        return (class_id, *(ancestors(parents[class_id]) if class_id in parents else ()))
+
+    def characterize(owner_id: str, class_id: str, bound: tuple[Slot, ...]) -> list[Relation]:
+        """Связать владельца с каналами слотов его классов и привязок позиции."""
+        declared = [slot for owner in ancestors(class_id) for slot in class_slots[owner]]
+        declared.extend(bound)
+        keys = [slot.signal for slot in declared if slot.signal]
+        unknown = set(keys) - signals.keys()
+        if unknown or len(set(keys)) != len(keys):
+            raise ContractError(f'{owner_id}: повторная или неизвестная привязка канала')
+        return [Relation(owner_id, 'CHARACTERIZED_BY', key, signals[key].source) for key in keys]
+
+    instances: list[Frame] = []
+    links: list[Relation] = []
+    for device in assets:
+        class_id, model, evidence = _device_class(device, schema)
+        _check_properties(device, ancestors(class_id), schema, slots)
+        instances.append(device)
+        links += [Relation(device.id, 'INSTANCE_OF', class_id, evidence.source),
+                  Relation(device.id, 'PART_OF', farms[0], evidence.source),
+                  *characterize(device.id, class_id, ())]
+        for part in model.parts if model else ():
+            node = f'{device.id}/{part.path}'
+            owner = f'{device.id}/{part.owner_path}' if part.owner_path else device.id
+            position = () if part.position is None else (Property(
+                'position', part.position, None,
+                Source(origin.name, origin.version, f'{origin.locator}#positions.{part.class_id}'),
+            ),)
+            instances.append(Frame(node, 'instance', part.bindings, position))
+            links += [Relation(node, 'INSTANCE_OF', part.class_id, origin),
+                      Relation(node, 'PART_OF', owner, origin),
+                      *characterize(node, part.class_id, part.bindings)]
+        links += [Relation(f'{device.id}/{edge.subject}', edge.predicate,
+                           f'{device.id}/{edge.target}', edge.source)
+                  for edge in (model.links if model else ())]
+    return Catalog(bundle, tuple(instances), tuple(links))

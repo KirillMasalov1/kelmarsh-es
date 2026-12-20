@@ -7,14 +7,64 @@ from uuid import uuid4
 
 from httpx import ASGITransport, AsyncClient
 
-from backend.domain import Report, Request
+from backend.catalog import Catalog, build_catalog
+from backend.domain import ContractError, Frame, Property, Report, Request, Source, StorageError
+from backend.engine import run_analysis
 from backend.main import create_app
-from backend.tasks import AnalysisQueue
+from backend.tasks import AnalysisQueue, CatalogBuildError, process_request
+from knowledge.loader import load_bundle
 
 
 def synthetic_report(request: Request) -> Report:
     """Вернуть PID для проверки фактической границы процессов."""
     return Report(request, (), (), (), (), str(os.getpid()), ())
+
+
+ORIGIN = Source('test', '1', 'passport')
+
+
+def device(device_id: str, kind: str | None) -> Frame:
+    """Создать паспорт устройства. Без вида паспорт считается повреждённым."""
+    properties = [Property('title', f'Kelmarsh {device_id}', None, ORIGIN)]
+    if kind:
+        properties.append(Property('kind', kind, None, ORIGIN))
+    return Frame(device_id, 'instance', (), tuple(properties))
+
+
+def synthetic_catalog() -> Catalog:
+    """Собрать каталог из одной турбины без обращения к БД."""
+    return build_catalog(load_bundle(), (device('1', 'turbine'),))
+
+
+def synthetic_resources() -> tuple[Catalog, None]:
+    """Подставить готовые ресурсы процесса вместо чтения из БД."""
+    return synthetic_catalog(), None
+
+
+def corrupted_resources() -> tuple[Catalog, None]:
+    """Собрать каталог из паспорта без вида устройства, как при повреждённых данных."""
+    return build_catalog(load_bundle(), (device('1', None),)), None
+
+
+def unfinished_engine(request: Request) -> Report:
+    """Запустить настоящий движок на каталоге из паспорта без обращения к БД."""
+    return process_request(request, synthetic_resources)
+
+
+def corrupted_passport(request: Request) -> Report:
+    """Выполнить подготовку ресурсов процесса с повреждённым паспортом."""
+    return process_request(request, corrupted_resources)
+
+
+def unknown_object(request: Request) -> Report:
+    """Спросить у настоящего каталога объект, которого в нём нет."""
+    synthetic_catalog().checks(request.scope, request.mode)
+    return Report(request, (), (), (), (), '', ())
+
+
+def unavailable_database(request: Request) -> Report:
+    """Имитировать недоступную БД в рабочем процессе."""
+    raise StorageError('нет соединения')
 
 
 class BackendTests(unittest.IsolatedAsyncioTestCase):
@@ -56,8 +106,8 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await client.get(self.url)).status_code, 404)
 
     async def test_unfinished_stage(self) -> None:
-        """Реальный обработчик явно обозначает незавершённую экспертизу."""
-        queue = AnalysisQueue()
+        """Настоящий движок явно обозначает незавершённую экспертизу."""
+        queue = AnalysisQueue(unfinished_engine)
         client = await self.client(queue)
         await client.post(self.path, json=self.payload)
         await asyncio.wait_for(queue.pending.join(), 15)
@@ -65,6 +115,55 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['status'], 'failed')
         self.assertEqual(result['error']['code'], 'not_implemented')
         self.assertIsNone(result['report'])
+
+    async def test_storage_failure(self) -> None:
+        """Недоступная БД даёт публичную ошибку unavailable без внутренних подробностей."""
+        queue = AnalysisQueue(unavailable_database)
+        client = await self.client(queue)
+        await client.post(self.path, json=self.payload)
+        with self.assertLogs(level='ERROR'):
+            await asyncio.wait_for(queue.pending.join(), 15)
+        result = (await client.get(self.url)).json()
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['error'], {'code': 'unavailable', 'message': 'База данных недоступна'})
+
+    async def test_catalog_error_is_server_error(self) -> None:
+        """Повреждённый паспорт не выдаётся за ошибку запроса, причина остаётся в журнале."""
+        queue = AnalysisQueue(corrupted_passport)
+        client = await self.client(queue)
+        await client.post(self.path, json=self.payload)
+        with self.assertLogs(level='ERROR') as logs:
+            await asyncio.wait_for(queue.pending.join(), 15)
+        result = (await client.get(self.url)).json()
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['error'], {'code': 'failed', 'message': 'Каталог объектов не собран'})
+        self.assertNotIn('паспорт', str(result))
+        cause = logs.records[0].exc_info[1].__cause__
+        self.assertIn('неизвестный вид устройства', str(cause))
+
+    async def test_unknown_object_is_invalid_request(self) -> None:
+        """Неверный объект запроса остаётся ошибкой запроса."""
+        queue = AnalysisQueue(unknown_object)
+        client = await self.client(queue)
+        payload = dict(self.payload, scope=dict(self.payload['scope'], object_id='7'))
+        await client.post(self.path, json=payload)
+        await asyncio.wait_for(queue.pending.join(), 15)
+        result = (await client.get(self.url)).json()
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['error']['code'], 'invalid')
+
+    def test_process_request_boundary(self) -> None:
+        """Только подготовка ресурсов заменяет ContractError, остальные ошибки проходят."""
+        request = Request('id', None, None, ())
+
+        def storage_down() -> tuple[Catalog, None]:
+            raise StorageError('нет соединения')
+
+        with self.assertRaises(CatalogBuildError) as caught:
+            process_request(request, corrupted_resources)
+        self.assertIsInstance(caught.exception.__cause__, ContractError)
+        with self.assertRaises(StorageError):
+            process_request(request, storage_down)
 
     async def test_validation(self) -> None:
         """Некорректный запрос не занимает место в очереди."""
