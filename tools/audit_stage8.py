@@ -132,7 +132,9 @@ class Audit:
         """Сформировать группы температуры и парные контроли ветра."""
         for a in fleet:
             self.samples[a.device][time] = a
-            delta = oil_delta(a, fleet, self.assets[a.device].rated_kw / 10)
+            delta = oil_delta(
+                a, fleet, self.assets[a.device].rated_kw / 10, minimum_peers=3, ambient_band_c=3,
+            )
             if delta is not None:
                 self.stats['comparable'] += 1
                 for threshold in (3, 5, 7):
@@ -169,7 +171,9 @@ class Audit:
                         continue
                     window = Period(run[0], run[-1] + STEP)
                     if self.apply('OIL.SERIES', device, window, len(run)) == 'matched':
-                        delta = pressure_delta(self.samples[device], run)
+                        delta = pressure_delta(
+                            self.samples[device], run, prior_steps=6, rotor_band_rpm=1,
+                        )
                         self.apply('OIL.01', device, window, delta)
                         self.stats['particles_in_run'] += any(
                             (self.samples[device][t].particles or 0) > 0 for t in run

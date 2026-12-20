@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from knowledge.loader import load_bundle
 from .api import problem_response, router
+from .calculations import validate_operations
 from .domain import Problem
 from .tasks import AnalysisQueue
 
@@ -18,6 +19,7 @@ from .tasks import AnalysisQueue
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Проверить БЗ до приёма запросов и закрыть пул при остановке."""
     app.state.bundle = load_bundle()
+    validate_operations(app.state.bundle)
     queue = app.state.queue
     consumer = asyncio.create_task(queue.consume())
     try:

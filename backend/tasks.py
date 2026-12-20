@@ -11,6 +11,7 @@ from knowledge.loader import load_bundle
 from sqlalchemy.engine import Engine
 
 from .catalog import Catalog, build_catalog
+from .calculations import validate_operations
 from .domain import ContractError, Problem, Report, Request, StorageError, TaskStatus
 from .engine import run_analysis
 from .postgres_facts import read_assets, read_snapshot, worker_database
@@ -20,6 +21,7 @@ from .postgres_facts import read_assets, read_snapshot, worker_database
 def worker_resources() -> tuple[Catalog, Engine]:
     """Подготовить локальные ресурсы при первой задаче дочернего процесса."""
     bundle = load_bundle()
+    validate_operations(bundle)
     database = worker_database()
     with read_snapshot(database) as connection:
         assets = read_assets(connection)
@@ -51,6 +53,7 @@ class AnalysisQueue:
 
     def __init__(self, handler: Callable[[Request], Report] = process_request,
                  capacity: int = 32, ttl_seconds: float = 300) -> None:
+        """Создать ограниченную очередь и задать срок хранения статусов в секундах."""
         self.handler = handler
         self.capacity = capacity
         self.ttl_seconds = ttl_seconds

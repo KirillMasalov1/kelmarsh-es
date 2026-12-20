@@ -99,15 +99,21 @@ class StageEightTests(unittest.TestCase):
         """Учитывать только сопоставимые машины и непрерывную историю."""
         s = Sample('1', 500, 8, 10, 50, 4, 0, 7, 7, 10, 550, 2050, 85, 1)
         peers = [s._replace(device=str(i), power=705, ambient=13, oil=44) for i in (2, 3, 4)]
-        self.assertEqual(oil_delta(s, peers, 205), 6)
-        self.assertIsNone(oil_delta(s, peers, 204))
-        self.assertIsNone(oil_delta(s, [s, *peers[:2]], 205))
+        self.assertEqual(oil_delta(s, peers, 205, minimum_peers=3, ambient_band_c=3), 6)
+        self.assertIsNone(oil_delta(s, peers, 204, minimum_peers=3, ambient_band_c=3))
+        self.assertIsNone(oil_delta(s, [s, *peers[:2]], 205, minimum_peers=3, ambient_band_c=3))
+        self.assertIsNone(oil_delta(s, peers, 205, minimum_peers=3, ambient_band_c=2))
+        self.assertEqual(oil_delta(s, peers[:2], 205, minimum_peers=2, ambient_band_c=3), 6)
         self.assertEqual(series([START, START + 2 * STEP]), [[START], [START + 2 * STEP]])
         history = {START - i * STEP: s for i in range(7)}
         history[START] = s._replace(pressure=3)
-        self.assertEqual(pressure_delta(history, [START]), -1)
+        self.assertEqual(pressure_delta(history, [START], prior_steps=6, rotor_band_rpm=1), -1)
+        history[START - 6 * STEP] = s._replace(rotor=10)
+        self.assertIsNone(pressure_delta(history, [START], prior_steps=6, rotor_band_rpm=1))
+        self.assertEqual(pressure_delta(history, [START], prior_steps=5, rotor_band_rpm=1), -1)
+        self.assertEqual(pressure_delta(history, [START], prior_steps=6, rotor_band_rpm=2), -1)
         del history[START - STEP]
-        self.assertIsNone(pressure_delta(history, [START]))
+        self.assertIsNone(pressure_delta(history, [START], prior_steps=6, rotor_band_rpm=1))
 
     def test_angles(self) -> None:
         """Проверить север, восток и переход через нулевой азимут."""

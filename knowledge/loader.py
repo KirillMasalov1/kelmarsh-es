@@ -1,17 +1,108 @@
 """Сборка проверенной версии БЗ из локального каталога."""
 
+from math import isfinite
 from pathlib import Path
+from string import Formatter
 
 import yaml
 
 from backend.domain import ContractError, Frame, Property, Relation, Source
 from knowledge import schema
-from knowledge.definitions import Bundle, Schema
+from knowledge.definitions import Bundle, Calculation, Execution, Production, Schema
 from knowledge.productions import FactSpec, compile_rules
 from knowledge.search import load_search
 from knowledge.validation import (
     ROOT, check_fields, nonempty_text, positive_integer, read_mapping, require, unique_names,
 )
+
+
+def _templates(records: dict) -> tuple[tuple[str, str], ...]:
+    """Разрешить только простые поля, без доступа к атрибутам и форматирования."""
+    result = []
+    for slot, template in records.items():
+        fields = set()
+        for _, field, spec, conversion in Formatter().parse(nonempty_text(template)):
+            if field is None:
+                continue
+            require(not spec and not conversion, 'Недопустимый формат сводки')
+            fields.add(field)
+
+        allowed = {'goal', 'usable', 'expected'}
+        if 'channels' in fields:
+            allowed.add('channels')
+        else:
+            allowed.update({'object', 'value', 'start', 'context'})
+        require(fields <= allowed, f'Неизвестное поле сводки {slot}')
+        result.append((nonempty_text(slot), template))
+    return tuple(result)
+
+
+def _execution(
+    root: Path,
+    plans: dict,
+    goals: set[str],
+    classes: set[str],
+    channels: set[str],
+    calculations: dict[str, Calculation],
+    productions: tuple[Production, ...],
+) -> tuple[Execution, ...]:
+    """Проверить полноту планов и связать входы правил с картами измерений."""
+    criteria = read_mapping(root / 'goals/criteria.yaml')
+    presentation = read_mapping(root / 'goals/presentation.yaml')
+    require(presentation.keys() <= goals, 'Сводка неизвестной цели')
+    require(plans.keys() == criteria.keys() == goals, 'Неполное описание целей')
+    rules_by_goal = {goal: {} for goal in goals}
+    for production in productions:
+        rule = production.rule
+        rules_by_goal[rule.goal][rule.id] = rule
+
+    result = []
+
+    for goal, plan in plans.items():
+        criterion = criteria[goal]
+        require(set(plan) <= {'operation', 'owner', 'calculations', 'inputs', 'parameters',
+                              'aggregate', 'projection', 'sum_slots', 'selection_rule'},
+                f'Неизвестное поле плана {goal}')
+        require(set(criterion) <= {'required', 'explanation', 'confirmations', 'limitations'},
+                f'Неизвестное поле критерия {goal}')
+        require(plan['owner'] in classes, f'Неизвестный класс {goal}')
+        require(plan.get('aggregate') in (None, 'sum') and
+                plan.get('projection') in (None, 'channels'), f'Неизвестный маршрут {goal}')
+
+        names = unique_names(plan['calculations']) if plan['calculations'] != [] else ()
+        inputs = dict.fromkeys(unique_names(plan['inputs']) if 'inputs' in plan else ())
+        for name in names:
+            calculation = calculations[name]
+            for table in calculation.inputs:
+                columns = (f'{table}.{column}' for column in calculation.columns)
+                inputs.update(dict.fromkeys(key for key in columns if key in channels))
+
+        rules = rules_by_goal[goal]
+        for rule in rules.values():
+            inputs.update(dict.fromkeys(key for key in rule.requires if key in channels))
+        require(inputs.keys() <= channels, f'Неизвестный канал {goal}')
+
+        parameters = plan.get('parameters', {})
+        require(all(type(value) in (int, float) and isfinite(value) and value > 0
+                    for value in parameters.values()), f'Некорректные параметры {goal}')
+        require(type(criterion.get('explanation', False)) is bool, 'Ожидается логический признак')
+        sums = unique_names(plan['sum_slots']) if 'sum_slots' in plan else ()
+        require(bool(sums) == bool(plan.get('aggregate')), f'Не указаны слагаемые {goal}')
+        selection = plan.get('selection_rule')
+        require(selection is None or selection in rules, f'Неизвестное правило отбора {goal}')
+
+        limitations = tuple(
+            (nonempty_text(condition), nonempty_text(message))
+            for condition, message in criterion.get('limitations', {}).items()
+        )
+        result.append(Execution(
+            goal, nonempty_text(plan['operation']), plan['owner'], names, tuple(inputs),
+            unique_names(criterion['required']), criterion.get('explanation', False),
+            plan.get('aggregate'), plan.get('projection'), tuple(parameters.items()),
+            tuple(criterion.get('confirmations', {}).items()),
+            sums, selection, _templates(presentation.get(goal, {})), limitations,
+        ))
+    return tuple(result)
 
 
 def _build(root: Path, manifest: dict, source: Source) -> Bundle:
@@ -59,6 +150,18 @@ def _build(root: Path, manifest: dict, source: Source) -> Bundle:
             registry[output.key] = FactSpec(
                 output.value_type, output.unit, (calculation.owner,), window, calculation.step_seconds,
             )
+    # При повторном использовании формулы правило читает слоты своей цели.
+    plans = read_mapping(root / 'goals/execution.yaml')
+    by_name = {item.name: item for item in calculations}
+    for goal, plan in plans.items():
+        for name in plan['calculations']:
+            require(name in by_name, f'Неизвестный расчёт {name}')
+            for output in by_name[name].outputs:
+                local_key = f"{goal}.{output.key.partition('.')[2]}"
+                spec = registry[output.key]
+                require(registry.setdefault(local_key, spec) == spec,
+                        f'Несовместимые определения {local_key}')
+
     productions = compile_rules(root, search, ancestors, registry)
     pilots = unique_names(manifest['pilots']) if manifest['pilots'] != [] else ()
     require(set(pilots) <= {item.rule.id for item in productions}, 'Неизвестное пилотное правило')
@@ -81,8 +184,19 @@ def _build(root: Path, manifest: dict, source: Source) -> Bundle:
                  for channel in channels)
     layout = Schema(tuple(classes['devices'].items()), models, attributes, calculations,
                     estimates, step, pilots)
+    execution = _execution(
+        root, plans, goal_ids, set(ancestors), channel_keys, by_name, productions,
+    )
+    hypotheses_by_goal = {
+        goal.id: {item.hypothesis for item in goal.alternatives} for goal in search.goals
+    }
+    emitted = {key for production in productions for key in production.produces}
+    for plan in execution:
+        for hypothesis, key in plan.confirmations:
+            require(hypothesis in hypotheses_by_goal[plan.goal] and key in emitted,
+                    f'Неизвестное основание подтверждения {plan.goal}')
     return Bundle(source, (*frames, park, *instances), tuple(edges), channels, search.goals,
-                  productions, search.hypotheses, layout)
+                  productions, search.hypotheses, layout, execution)
 
 
 class YamlKnowledgeLoader:

@@ -1,0 +1,15 @@
+# owner задаёт класс исполнителя, inputs дополняют зависимости правил и lineage.
+F01: {operation: monthly_energy, owner: Turbine, calculations: [turbine_monthly_facts, F01.features.v1], inputs: [turbine_measurements.export_kwh]}
+F02: {operation: losses, owner: Turbine, calculations: [backend.losses.calculate_losses, F02.features.v1], aggregate: sum, sum_slots: [positive_kwh, negative_kwh, balance_kwh]}
+F03: {operation: priorities, owner: Farm, calculations: [F03.features.v1], inputs: [turbine_measurements.lost_kwh]}
+F04: {operation: timeline, owner: Device, calculations: [F04.features.v1]}
+F05: {operation: stops, owner: Turbine, calculations: [F05.features.v1]}
+F06: {operation: communication, owner: Farm, calculations: [F06.features.v1], selection_rule: LINK.01}
+F07: {operation: low_power, owner: Turbine, calculations: []}
+F08: {operation: repeats, owner: Turbine, calculations: [F08.features.v1], selection_rule: REPEAT.01, parameters: {days: 7}}
+F09: {operation: temperature, owner: Turbine, calculations: [F09.features.v1], selection_rule: OIL.SERIES, parameters: {delta_c: 5, load_fraction: 0.1, minimum_peers: 3, ambient_band_c: 3}}
+F10: {operation: pressure, owner: Turbine, calculations: [F10.features.v1], parameters: {prior_steps: 6, rotor_band_rpm: 1}}
+F11: {operation: wind_bins, owner: Turbine, calculations: [F11.features.v1], parameters: {min_speed: 3, max_speed: 15}}
+F12: {operation: sectors, owner: Turbine, calculations: [F12.features.v1], parameters: {width_deg: 15}}
+F13: {operation: balance, owner: Farm, calculations: [F13.features.v1], inputs: [meter_measurements.export_kwh]}
+F14: {operation: coverage, owner: Device, calculations: [F14.features.v1], projection: channels}

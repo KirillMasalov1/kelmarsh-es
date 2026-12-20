@@ -1,6 +1,6 @@
 # Этапы 5.3–5.4. Формат продукций v1
 
-[Базовые правила F02](../knowledge/rules/loss.yaml) и [правила F01–F14](../knowledge/rules/scenarios.yaml) загружает [load_rules](../knowledge/productions.py). [evaluate_production](../backend/evaluator.py) принимает одну продукцию, Check, готовые факты и класс объекта. RuleEvaluator адаптирует функцию к протоколу Evaluator. Это обработка отдельного правила, планирование поиска остаётся задачей этапа 6.
+[Базовые правила F02](../knowledge/rules/loss.yaml) и [правила F01–F14](../knowledge/rules/scenarios.yaml) загружает [load_rules](../knowledge/productions.py). [evaluate_production](../backend/evaluator.py) принимает одну продукцию, Check, готовые факты и класс объекта. RuleEvaluator проверяет версию правила, определяет класс объекта и нумерует решения в пределах запуска. Планирование выполняет [движок](../backend/engine.py).
 
 ## Одна продукция — один вывод
 

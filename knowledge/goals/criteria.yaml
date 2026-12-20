@@ -1,0 +1,32 @@
+# Наличие данных для ответа и доказательство причины проверяются раздельно.
+F01: {required: [F01.observed_mwh]}
+F02: {required: [F02.balance_kwh], explanation: true}
+F03: {required: [F03.rank_changes, F03.shared_leaders]}
+F04: {required: [F04.unknown_ends]}
+F05:
+  required: [F05.union_seconds]
+  limitations:
+    zero.intervals: Закрытые Stop не найдены. Причина потерь не установлена.
+F06:
+  required: [F06.devices, F06.spread]
+  limitations:
+    missing.group_count: Нет закрытых эпизодов связи для сравнения времени восстановления.
+F07:
+  required: [F07.deficit_kw]
+  explanation: true
+  limitations:
+    always: Само отставание не устанавливает достаточность ветра или причину снижения.
+F08: {required: [F08.peak_stops]}
+F09:
+  required: [F09.comparable_hours]
+  limitations:
+    zero.comparable_hours: Недостаточно рабочих аналогов на совпадающих метках.
+F10: {required: [F10.pressure_delta]}
+F11: {required: [F11.median_delta]}
+F12: {required: [F12.sector_delta, F12.control_delta]}
+F13: {required: [F13.common, F13.difference_kwh]}
+F14:
+  required: [F14.present, F14.expected]
+  limitations:
+    channel.turbine_measurements.lost_kwh: ограничена сумма Total
+    present.journal_records: Есть записи журнала. Полнота событий по числу строк не определяется.

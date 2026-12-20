@@ -1,12 +1,13 @@
 """Integration check in a temporary schema, rolled back even on success."""
 import tempfile
+from typing import Any
 import uuid
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psycopg
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 
 from backend.catalog import build_catalog
 from backend.domain import Fact, Metric, Period, Quality, Scope, Source, StorageError
@@ -215,6 +216,30 @@ def check_facts() -> None:
         absent = read(datetime(2020, 1, 1, tzinfo=UTC), 10, 'power_kw')
         assert [(fact.quality, fact.value, fact.sources) for fact in absent] == [
             (Quality.NOT_LOADED, None, ())]
+        # Состояние импорта переиспользуется в снимке, но не между снимками.
+        statements: list[str] = []
+
+        def count_queries(
+            connection: Any, cursor: Any, statement: str, parameters: Any,
+            context: Any, executemany: bool,
+        ) -> None:
+            """Считать SELECT служебных таблиц независимо от размера порции."""
+            statements.append(statement)
+
+        event.listen(engine, 'before_cursor_execute', count_queries)
+        try:
+            with read_snapshot(engine) as conn:
+                for device in ('1', '2'):
+                    scope = Scope(device, Period(start, start + timedelta(minutes=10)))
+                    read_facts(conn, (Metric('turbine_measurements.power_kw', scope, 600),))
+            for name in ('imports', 'equipment_imports', 'potential_imports'):
+                assert sum(f'FROM {name}' in statement for statement in statements) == 1
+            with engine.begin() as conn:
+                conn.exec_driver_sql('DELETE FROM pg_temp.potential_imports')
+            assert read(start, 10, 'potential_kw')[0].quality == Quality.NOT_LOADED
+        finally:
+            event.remove(engine, 'before_cursor_execute', count_queries)
+
         # Чужая турбина не попадает в выборку.
         other = Scope('2', Period(start, start + timedelta(minutes=30)))
         with read_snapshot(engine) as conn:

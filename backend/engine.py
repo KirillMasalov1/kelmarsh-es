@@ -1,43 +1,325 @@
-"""Этапы одной экспертизы в рабочем процессе."""
+"""Очередь обязательных зависимостей и альтернатив из проверенной поставки знаний."""
 
-from collections.abc import Callable
+from collections import defaultdict
 from functools import partial
+from heapq import heappop, heappush
+from itertools import count
 
 from sqlalchemy.engine import Engine
 
+from .calculations import AGGREGATIONS, Calculation, EventReader, FactReader, Snapshot
 from .catalog import Catalog
-from .domain import Analysis, Check, Fact, Memory, Metric, Report, Request, Rule
+from .domain import Analysis, Check, ContractError, Memory, Mode, Report, Request, Scope
 from .explanation import explain
-from .postgres_facts import read_facts, read_snapshot
+from .memory import Result, Status, Task, WorkingMemory
+from .postgres_facts import read_events, read_facts, read_snapshot
 
-FactReader = Callable[[tuple[Metric, ...]], tuple[Fact, ...]]
+
+FINISHED = {Status.RESOLVED, Status.INSUFFICIENT, Status.CONFLICT, Status.EXHAUSTED}
 
 
 def plan_checks(request: Request, catalog: Catalog) -> tuple[Check, ...]:
-    """Проверить объект и режим, выбрать доступные цели и обязательные подцели."""
-    raise NotImplementedError('План проверок')
+    """Выбрать корневые цели в порядке запроса или обзорного каталога.
 
-
-def missing_inputs(check: Check, rule: Rule, memory: Memory) -> tuple[Metric, ...]:
-    """Выбрать внешние измерения для текущей порции с учётом уже полученных фактов."""
-    raise NotImplementedError('План чтения')
-
-
-def infer(checks: tuple[Check, ...], catalog: Catalog, read: FactReader) -> Memory:
-    """Обработать очередь проверок в пределах одного запуска.
-
-    Запрашивать порции через read, вычислять производные факты и применять
-    RuleEvaluator. Исключать повторные проверки, сохранять обе стороны
-    конфликта и ограничивать вывод при нехватке данных.
+    Raises:
+        ContractError: Режим, цель или выбранный объект несовместимы.
     """
-    raise NotImplementedError('Механизм вывода')
+    allowed = catalog.checks(request.scope, request.mode)
+    if request.mode == Mode.COMPREHENSIVE:
+        if request.goals or not allowed:
+            raise ContractError('Недоступный комплексный запрос')
+        return allowed
+
+    available = {check.goal for check in allowed}
+    if not request.goals or not available.issuperset(request.goals):
+        raise ContractError('Недоступные цели')
+    if len(set(request.goals)) != len(request.goals):
+        raise ContractError('Повтор цели')
+    return tuple(Check(goal, request.scope) for goal in request.goals)
 
 
-def run_analysis(request: Request, catalog: Catalog, database: Engine) -> Report:
-    """Выполнить план в едином снимке, освободить соединение до объяснения."""
+def _resolve_objects(catalog: Catalog, object_id: str, owner: str) -> tuple[str, ...]:
+    """Искать свой класс, ближайшего владельца или подходящие части исходного объекта."""
+    current = object_id
+    visited = set()
+    while current not in visited:
+        visited.add(current)
+        if owner in catalog.classes(current):
+            return (current,)
+        parents = catalog.relations(current, 'PART_OF')
+        if len(parents) != 1:
+            break
+        current = parents[0].target
+
+    pending = [object_id]
+    matches = []
+    visited.clear()
+    while pending:
+        current = pending.pop()
+        if current in visited:
+            continue
+        visited.add(current)
+        if owner in catalog.classes(current):
+            matches.append(current)
+        else:
+            pending.extend(edge.subject for edge in catalog.incoming(current, 'PART_OF'))
+    return tuple(sorted(matches))
+
+
+class _Search:
+    """Граф одного запроса. При завершении узла пробуждаются только его родители."""
+
+    def __init__(self, catalog: Catalog, data: Snapshot, limit: int) -> None:
+        """Подготовить очередь одного запроса и граф ожидания подцелей."""
+        self.catalog = catalog
+        self.data = data
+        self.limit = limit
+        self.memory = WorkingMemory(catalog)
+        self.hypotheses = {item.id: item for item in catalog.bundle.hypotheses}
+        self.plans = {plan.goal: plan for plan in catalog.bundle.execution}
+        self.waiting: dict[Task, set[Task]] = defaultdict(set)
+        self.parents: dict[Task, set[Task]] = defaultdict(set)
+        self.ready = []
+        self.sequence = count()
+        self.priorities: dict[Task, int] = {}
+        self.alternatives = {}
+
+    def route(self, check: Check, channels: tuple[str, ...] | None = None) -> tuple[Task, ...]:
+        """Сохранить область вопроса и определить исполнителей по отношению PART_OF."""
+        plan = self.plans[check.goal]
+        original = check.scope.object_id
+        tasks = []
+        for owner in _resolve_objects(self.catalog, original, plan.owner):
+            selected = plan.channels
+            if plan.projection == 'channels':
+                # Для узла сохраняем исходную проекцию, для парка берём
+                # каналы каждого устройства, а не все каналы сразу.
+                if channels is None:
+                    target = original if self.catalog.relations(original, 'PART_OF') else owner
+                    links = self.catalog.relations(target, 'CHARACTERIZED_BY')
+                    selected = tuple(link.target for link in links)
+                else:
+                    owner_links = self.catalog.relations(owner, 'CHARACTERIZED_BY')
+                    tables = {link.target.partition('.')[0] for link in owner_links}
+                    selected = tuple(key for key in channels if key.partition('.')[0] in tables)
+                    if channels and not selected:
+                        continue
+
+            local = Check(check.goal, Scope(owner, check.scope.period))
+            tasks.append(Task(local, selected))
+
+        if not tasks:
+            self.memory.record(check, f'Нет доступного маршрута для {check.goal}', limitation=True)
+        elif len(tasks) > 1 or tasks[0].check != check:
+            self.memory.record(check, 'Переход по PART_OF',
+                               children=tuple(task.check for task in tasks))
+        return tuple(tasks)
+
+    def enqueue(self, task: Task, priority: int) -> None:
+        """Отдать предпочтение меньшему приоритету, затем ID и области."""
+        if task not in self.memory.states and len(self.memory.states) >= self.limit:
+            raise ContractError('Исчерпан предел проверок')
+        self.memory.states[task] = Status.PENDING
+        self.priorities[task] = priority
+        check = task.check
+        heappush(self.ready, (priority, check.goal, check.scope.object_id,
+                              check.scope.period.start, next(self.sequence), task))
+
+    def wait_for(self, parent: Task, targets: tuple[Check, ...], priority: int) -> bool:
+        """Присоединить подцели без обратных рёбер и повторного исполнения."""
+        for check in targets:
+            children = self.route(check, parent.channels)
+            for child in children:
+                if self.memory.states.get(child) in FINISHED:
+                    self.receive(parent, child)
+                    continue
+
+                pending = [child]
+                visited = set()
+                while pending:
+                    node = pending.pop()
+                    if node not in visited:
+                        visited.add(node)
+                        pending.extend(self.waiting[node])
+                if parent in visited:
+                    self.memory.record(parent.check, 'Цикл зависимостей. Повтор пропущен.',
+                                       limitation=True)
+                    continue
+
+                self.waiting[parent].add(child)
+                self.parents[child].add(parent)
+                if child not in self.memory.states:
+                    self.enqueue(child, priority)
+
+        if self.waiting[parent]:
+            self.memory.states[parent] = Status.WAITING
+            return True
+        return False
+
+    def receive(self, parent: Task, child: Task) -> None:
+        """Передать результат и ограничения завершённой ветви её потребителю."""
+        result = self.memory.results[parent]
+        child_result = self.memory.results[child]
+        result.available.update(child_result.available)
+        result.confirmed.update(child_result.confirmed)
+        if child.check.goal in self.catalog.goal(parent.check.goal).required:
+            result.limited |= self.memory.states[child] in (Status.INSUFFICIENT, Status.CONFLICT)
+        result.conflict |= child_result.conflict
+
+    def advance(self, task: Task) -> Status | None:
+        """Пройти AND, вычисление и OR до ближайшего ожидания или завершения."""
+        check = task.check
+        goal = self.catalog.goal(check.goal)
+        plan = self.plans[check.goal]
+        first_visit = task not in self.memory.results
+        if first_visit:
+            self.memory.results[task] = Result()
+        result = self.memory.results[task]
+        self.memory.current = result
+        self.memory.states[task] = Status.RUNNING
+
+        if first_visit and goal.required:
+            dependencies = tuple(Check(name, check.scope) for name in goal.required)
+            self.memory.record(check, 'Обязательные проверки', children=dependencies)
+            if self.wait_for(task, dependencies, self.priorities[task]):
+                return None
+
+        if task not in self.alternatives:
+            Calculation(task, plan, self.data, self.memory).execute()
+            self.alternatives[task] = iter(goal.alternatives)
+
+            if result.follow_up and self.wait_for(task, tuple(result.follow_up), self.priorities[task]):
+                return None
+
+        required = set(plan.required_facts)
+        sufficient = required <= result.available
+
+        confirmed = any(
+            name in result.support and name not in result.against and key in result.confirmed
+            for name, key in plan.confirmations
+        )
+        alternatives = self.alternatives[task]
+        if confirmed and sufficient and not result.conflict and not result.limited:
+            skipped = [item.hypothesis for item in alternatives if item.hypothesis in result.support]
+            if skipped:
+                self.memory.record(check, 'Критерий выполнен. Пропущены ' + ', '.join(skipped))
+            return Status.RESOLVED
+
+        for alternative in alternatives:
+            name = alternative.hypothesis
+            if name not in result.support:
+                continue
+            hypothesis = self.hypotheses[name]
+            children = tuple(Check(target, check.scope) for target in hypothesis.checks)
+            self.memory.record(check, hypothesis.statement, children=children)
+            if self.wait_for(task, children, alternative.priority):
+                return None
+
+        if result.conflict:
+            self.memory.record(check, 'Сохраняются противоречивые основания.', limitation=True)
+            return Status.CONFLICT
+        if not sufficient:
+            missing = ', '.join(sorted(required - result.available))
+            self.memory.record(check, f'{check.goal}. Нет данных для {missing}.', limitation=True)
+            return Status.INSUFFICIENT
+        if plan.explanation and not confirmed:
+            self.memory.record(check, 'Причина не доказана. Сохранены наблюдения и ограничения.',
+                               limitation=True)
+            return Status.EXHAUSTED
+        return Status.INSUFFICIENT if result.limited else Status.RESOLVED
+
+    def run(self, roots: tuple[Check, ...]) -> Memory:
+        """Запустить независимые корни и дождаться возврата всех зависимостей."""
+        completed: dict[Check, None] = {}
+        routes = {check: self.route(check) for check in roots}
+        for tasks in routes.values():
+            for task in tasks:
+                if task not in self.memory.states:
+                    self.enqueue(task, 0)
+
+        while self.ready:
+            *_, task = heappop(self.ready)
+            status = self.advance(task)
+            if status is None:
+                continue
+
+            self.memory.record(task.check, f'Состояние проверки — {status.value}')
+            completed[task.check] = None
+            self.memory.states[task] = status
+            for parent in sorted(self.parents[task], key=lambda item: (
+                self.priorities[item], item.check.goal, item.check.scope.object_id, item.channels
+            )):
+                self.receive(parent, task)
+                self.waiting[parent].remove(task)
+                if not self.waiting[parent]:
+                    self.enqueue(parent, self.priorities[parent])
+
+        if any(status not in FINISHED for status in self.memory.states.values()):
+            raise ContractError('Поиск остановился с незавершёнными зависимостями')
+        for root, tasks in routes.items():
+            plan = self.plans[root.goal]
+            if plan.aggregate and tasks and tasks[0].check != root:
+                children = tuple(task.check for task in tasks)
+                AGGREGATIONS[plan.aggregate](self.memory, root, children, plan.sum_slots)
+        completed.update(dict.fromkeys(roots))
+        return self.memory.finish(tuple(completed))
+
+
+def infer(
+    checks: tuple[Check, ...],
+    catalog: Catalog,
+    read: FactReader,
+    *,
+    events: EventReader | None = None,
+    chunk_steps: int = 144,
+    max_checks: int = 1024,
+) -> Memory:
+    """Выполнить проверки с изолированной памятью одного запроса.
+
+    Args:
+        checks: Начальные вопросы с объектом и периодом UTC.
+        catalog: Проверенная поставка с паспортами оборудования.
+        read: Получение совместимых измерений одной порцией.
+        events: Чтение журнала. Без него выводы по событиям ограничены.
+        chunk_steps: Число десятиминутных интервалов на запрос.
+        max_checks: Предел уникальных задач с учётом состава каналов.
+
+    Returns:
+        Факты, основания и порядок завершения без общего кэша исходных рядов.
+    """
+    if chunk_steps < 1:
+        raise ContractError('Порция должна содержать хотя бы одно окно')
+    snapshot = Snapshot(catalog, read, events, chunk_steps)
+    return _Search(catalog, snapshot, max_checks).run(checks)
+
+
+def run_analysis(
+    request: Request,
+    catalog: Catalog,
+    database: Engine,
+    *,
+    chunk_steps: int = 144,
+) -> Report:
+    """Выполнить экспертизу и вернуть отчёт с проверяемыми основаниями.
+
+    Проверка целей предшествует чтению БД. Измерения и журнал читаются
+    из одного снимка. Соединение освобождается до формирования отчёта.
+
+    Args:
+        request: Объект, период UTC, режим и цели экспертизы.
+        catalog: Проверенная версия базы знаний с паспортами.
+        database: SQLAlchemy Engine рабочего процесса.
+        chunk_steps: Число окон в порции. По умолчанию 144 окна за сутки.
+
+    Raises:
+        ContractError: Нарушены условия запроса или связи оснований.
+        StorageError: Не удалось прочитать снимок PostgreSQL.
+    """
     checks = plan_checks(request, catalog)
+
     with read_snapshot(database) as connection:
-        memory = infer(checks, catalog, partial(read_facts, connection))
+        memory = infer(checks, catalog, partial(read_facts, connection),
+                       events=partial(read_events, connection), chunk_steps=chunk_steps)
+
     sources = dict.fromkeys(source for fact in memory.facts for source in fact.sources)
-    analysis = Analysis(request, (catalog.version(), *sources), memory)
-    return explain(analysis)
+    return explain(Analysis(request, (catalog.version(), *sources), memory))

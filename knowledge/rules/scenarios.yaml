@@ -22,7 +22,7 @@ rules:
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Покрытие экспорта за месяц».}
   - id: LOSS.R04
-    version: "1"
+    version: "2"
     goal: F02
     description: Отбор отклонений производительности
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -36,6 +36,7 @@ rules:
     condition: {all: [{gt: [{fact: perf}, {param: zero}]}, {eq: [{fact: down}, {param: zero}]}, {eq: [{fact: limit}, {param: zero}]}]}
     outcomes:
       matched:
+        - evidence: {hypothesis: H_PERFORMANCE, direction: support}
         - finding:
             kind: observation
             text: Положительная компонента производительности при нулевых компонентах простоя и ограничений. Для объяснения нужны сравнимые условия.
@@ -195,7 +196,7 @@ rules:
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Разные окончания группового события».}
   - id: POWER.01
-    version: "1"
+    version: "2"
     goal: F07
     description: Уставка ниже ориентира при отставании
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -209,6 +210,7 @@ rules:
     condition: {all: [{lt: [{fact: actual}, {fact: potential}]}, {lt: [{fact: setting}, {fact: potential}]}, {ge: [{fact: setting}, {param: zero}]}]}
     outcomes:
       matched:
+        - evidence: {hypothesis: H_LIMIT, direction: support}
         - finding:
             kind: recommendation
             text: При отставании уставка ниже ориентира. Проверить режим и журнал ограничений.

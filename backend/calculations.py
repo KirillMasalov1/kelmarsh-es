@@ -1,0 +1,698 @@
+"""Явный реестр предметных операций и общий доступ к рядам одного снимка."""
+
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import datetime
+from math import fsum
+from statistics import median
+
+from knowledge.definitions import Bundle, Execution
+
+from .catalog import Catalog
+from .domain import (
+    Check, ContractError, Coverage, Fact, Metric, Period, Quality, Scalar, Scope, Source,
+)
+from .features import (
+    STEP, Event, Sample, angle_gap, bearing, merge_stops, oil_delta,
+    pressure_delta, recovery_times, series, stop_counts,
+)
+from .losses import LossInputs, calculate_losses
+from .memory import Task, WorkingMemory
+
+FactReader = Callable[[tuple[Metric, ...]], tuple[Fact, ...]]
+EventReader = Callable[[Scope], tuple[tuple[Event, Source], ...]]
+TURBINE = 'turbine_measurements.'
+TOTAL_LOSS_CHANNEL = TURBINE + 'lost_kwh'
+
+
+class Channel:
+    """Значения по сетке UTC. Для вывода сохраняем источники по годам и спорные строки."""
+
+    def __init__(self, count: int) -> None:
+        """Зарезервировать по позиции на каждую метку, сохраняя незагруженные окна."""
+        self.values: list[float | None] = [None] * count
+        self.quality = [Quality.NOT_LOADED] * count
+        self.origins: dict[int, tuple[Source, ...]] = {}
+        self.conflicts: dict[int, list[Fact]] = {}
+        self.unit: str | None = None
+
+    def coverage(self) -> Coverage:
+        """Сосчитать пригодные и спорные интервалы без подстановки нулей."""
+        usable = self.quality.count(Quality.VALID)
+        return Coverage(len(self.values), usable + self.quality.count(Quality.SUSPECT), usable)
+
+
+class Snapshot:
+    """Переиспользовать измерения, паспорта и журнал только внутри одной экспертизы."""
+
+    def __init__(self, catalog: Catalog, read: FactReader, events: EventReader | None,
+                 chunk_steps: int) -> None:
+        """Подготовить кэш каналов и журналов одного запроса без обращения к БД."""
+        self.read = read
+        self.events = events
+        self.chunk_steps = chunk_steps
+        self.series: dict[tuple[Scope, str], Channel] = {}
+        self.journals: dict[Scope, tuple[tuple[Event, Source], ...]] = {}
+        self.assets = {
+            frame.id: {prop.key: prop.value for prop in frame.properties}
+            for frame in catalog.assets
+        }
+        self.turbines = tuple(device for device, props in self.assets.items()
+                              if props.get('kind') == 'turbine')
+        self.hot_runs: dict[Scope, list[list[datetime]]] = {}
+        self.wind_pairs: dict[Scope, dict[tuple[str, int], list[tuple[float, int]]]] = {}
+        self.repeats: dict[Scope, int] = {}
+
+    def journal(self, scope: Scope) -> tuple[tuple[Event, Source], ...]:
+        """Один запрос событий для всех проверок машины и периода."""
+        if scope not in self.journals:
+            self.journals[scope] = self.events(scope) if self.events else ()
+        return self.journals[scope]
+
+    def load(self, scope: Scope, keys: tuple[str, ...]) -> dict[str, Channel]:
+        """Читать отсутствующие каналы порциями, сохраняя компактные значения по меткам."""
+        missing = tuple(key for key in keys if (scope, key) not in self.series)
+        count = (scope.period.end - scope.period.start) // STEP
+        for key in missing:
+            self.series[scope, key] = Channel(count)
+
+        if missing:
+            for offset in range(0, count, self.chunk_steps):
+                start = scope.period.start + offset * STEP
+                end = min(scope.period.end, start + self.chunk_steps * STEP)
+                portion = Scope(scope.object_id, Period(start, end))
+                metrics = tuple(Metric(key, portion, 600) for key in missing)
+                seen = {}
+                for fact in self.read(metrics):
+                    moment = fact.scope.period.start
+                    index = (moment - scope.period.start) // STEP
+                    channel = self.series[scope, fact.key]
+                    channel.unit = fact.unit
+                    channel.origins[moment.year] = fact.sources
+
+                    previous = seen.setdefault((index, fact.key), fact)
+                    if (previous.value, previous.quality) != (fact.value, fact.quality):
+                        channel.conflicts.setdefault(index, [previous]).append(fact)
+                        channel.quality[index] = Quality.SUSPECT
+                        channel.values[index] = None
+                    elif index not in channel.conflicts:
+                        channel.quality[index] = fact.quality
+                        if fact.quality == Quality.VALID:
+                            channel.values[index] = fact.value
+
+        return {key: self.series[scope, key] for key in keys}
+
+
+class Calculation:
+    """Контекст операции. Хранит область, правила и версии входов для её результатов."""
+
+    def __init__(self, task: Task, plan: Execution, data: Snapshot, memory: WorkingMemory) -> None:
+        """Связать проверку с планом БЗ, версиями расчётов и памятью запуска."""
+        self.check = task.check
+        self.scope = task.check.scope
+        self.period = self.scope.period
+        self.device = self.scope.object_id
+        self.plan = plan
+        self.parameters = dict(plan.parameters)
+        self.limitations = dict(plan.limitations)
+        self.data = data
+        self.memory = memory
+        self.rules = memory.catalog.rules(task.check)
+        self.sources: dict[Source, None] = {}
+        self.channels = task.channels
+        self.versions = tuple(
+            Source(item.name, item.version, 'knowledge/frames/slots.yaml')
+            for item in memory.catalog.bundle.schema.calculations if item.name in plan.calculations
+        ) + (Source(plan.operation, memory.catalog.version().version,
+                    'knowledge/goals/execution.yaml#' + plan.goal),)
+
+    def execute(self) -> None:
+        """Выполнить выбранный расчёт и зафиксировать безусловное ограничение цели."""
+        OPERATIONS[self.plan.operation].calculate(self)
+        if 'always' in self.limitations:
+            self.limit(self.limitations['always'])
+
+    def read(self, device: str, keys: tuple[str, ...]) -> dict[str, Channel]:
+        """Получить ряды за период проверки и запомнить фактические источники."""
+        channels = self.data.load(Scope(device, self.period), keys)
+        for channel in channels.values():
+            for origins in channel.origins.values():
+                self.sources.update(dict.fromkeys(origins))
+        return channels
+
+    def metric(self, key: str, value: Scalar | None, unit: str, *,
+               scope: Scope | None = None, context: str = '', coverage: Coverage | None = None,
+               quality: Quality | None = None, keep: bool = True) -> Fact:
+        """Привязать расчёт к области, единице, источникам и контексту сравнения."""
+        slot = key
+        key = f'{self.plan.goal}.{slot}'
+        scope = scope or self.scope
+        if quality is None:
+            quality = Quality.MISSING if value is None else Quality.VALID
+        identity = f'{scope.object_id}:{key}:{scope.period.start.isoformat()}:{context}'
+        fact = Fact(identity, scope, key, value, unit, quality, coverage,
+                    (*self.sources, *self.versions), None)
+        if keep:
+            self.memory.retain(fact)
+            if self.limitations:
+                conditions = ['missing'] if value is None else ['present']
+                if value == 0:
+                    conditions.append('zero')
+                for condition in conditions:
+                    message = self.limitations.get(f'{condition}.{slot}')
+                    if message:
+                        self.memory.record(self.check, message, (fact,), limitation=True)
+            if context:
+                self.memory.contexts[fact.id] = context
+        return fact
+
+    def apply(self, *facts: Fact, context: str = '') -> set[str]:
+        """Проверить один период, эпизод или интервал всеми применимыми правилами."""
+        return self.memory.evaluate(Check(self.check.goal, facts[0].scope), self.rules, facts, context)
+
+    def limit(self, reason: str) -> None:
+        """Указать, почему ответ неполон, сохранив независимые результаты."""
+        self.memory.record(self.check, reason, limitation=True)
+
+    def windows(self) -> Iterator[tuple[Scope, list[Fact], dict[str, float]]]:
+        """Восстановить факты конкретного окна только на время применения правил."""
+        channels = self.read(self.device, self.channels)
+        for index in range((self.period.end - self.period.start) // STEP):
+            moment = self.period.start + STEP * index
+            scope = Scope(self.device, Period(moment, moment + STEP))
+            facts = []
+            values = {}
+            for key, channel in channels.items():
+                if index in channel.conflicts:
+                    facts.extend(channel.conflicts[index])
+                    continue
+
+                quality = channel.quality[index]
+                value = channel.values[index]
+                if value is not None:
+                    values[key.split('.')[1]] = value
+                facts.append(Fact(
+                    f'{self.device}:{key}:{moment.isoformat()}', scope, key, value, channel.unit,
+                    quality, Coverage(1, int(value is not None), int(quality == Quality.VALID)),
+                    channel.origins.get(moment.year, ()), None,
+                ))
+            yield scope, facts, values
+
+
+def coverage_check(job: Calculation) -> None:
+    """Оценить каждый канал отдельно. Отсутствующий архив не означает пустой датчик."""
+    if not job.channels:
+        # У событий нет регулярной сетки. Оцениваем наличие записей отдельно.
+        entries = _events(job, job.device)
+        if entries:
+            job.metric('journal_records', len(entries), 'count')
+        return
+
+    for key, channel in job.read(job.device, job.channels).items():
+        job.sources = dict.fromkeys(source for group in channel.origins.values() for source in group)
+        coverage = channel.coverage()
+        longest_gap = current_gap = 0
+        for quality in channel.quality:
+            current_gap = 0 if quality == Quality.VALID else current_gap + 1
+            longest_gap = max(longest_gap, current_gap)
+        job.metric('longest_gap', longest_gap * 600, 's', context=key)
+        present = job.metric('present', coverage.present, 'count', context=key, coverage=coverage)
+        expected = job.metric('expected', coverage.expected, 'count', context=key, coverage=coverage)
+
+        if Quality.NOT_LOADED not in channel.quality:
+            job.apply(present, expected, context=key)
+        if coverage.expected == coverage.usable:
+            continue
+
+        excluded = Counter(channel.quality)
+        excluded.pop(Quality.VALID, None)
+        details = ', '.join(f'{quality.value} — {count}' for quality, count in excluded.items())
+        effect = job.limitations.get(f'channel.{key}', 'ограничена проверка канала')
+        job.memory.record(job.check, f'{key}, {details}, {effect}.', (present, expected),
+                          limitation=True)
+
+
+def losses(job: Calculation) -> None:
+    """Применять правила по окнам, суммируя только исходный Total независимо от разбивки."""
+    positive_kwh = negative_kwh = 0.0
+    largest_residual = None
+    components = ('performance_kwh', 'downtime_kwh', 'curtailment_kwh')
+    for scope, facts, values in job.windows():
+        inputs = LossInputs(*(values.get(key) for key in LossInputs._fields))
+        calculated = calculate_losses(inputs)
+        if calculated.loss_residual_kwh is not None:
+            if largest_residual is None or abs(calculated.loss_residual_kwh) > abs(largest_residual):
+                largest_residual = calculated.loss_residual_kwh
+        positive_kwh += calculated.positive_kwh or 0.0
+        negative_kwh += calculated.negative_kwh or 0.0
+
+        if inputs.lost_kwh is not None and all(name in values for name in components):
+            residual = abs(inputs.lost_kwh - fsum(values[key] for key in components))
+            facts.append(job.metric('absolute_residual_kwh', residual, 'kWh',
+                                    scope=scope, keep=False))
+        job.apply(*facts)
+
+    job.metric('largest_signed_residual_kwh', largest_residual, 'kWh')
+    channel = job.data.series[job.scope, TOTAL_LOSS_CHANNEL]
+    coverage = channel.coverage()
+    quality = Quality.VALID if coverage.usable == coverage.expected else Quality.PARTIAL
+    if not coverage.usable:
+        quality = Quality.MISSING if Quality.MISSING in channel.quality else Quality.NOT_LOADED
+    for name, value in [('positive', positive_kwh), ('negative', negative_kwh),
+                        ('balance', positive_kwh + negative_kwh)]:
+        job.metric(f'{name}_kwh', value if coverage.usable else None, 'kWh',
+                   coverage=coverage, quality=quality)
+
+
+def low_power(job: Calculation) -> None:
+    """Сопоставить мощность, потенциал и уставку на идентичных метках."""
+    maximum = None
+    intervals = 0
+    for _, facts, values in job.windows():
+        job.apply(*facts)
+        if 'power_kw' in values and 'potential_kw' in values:
+            deficit = max(0.0, values['potential_kw'] - values['power_kw'])
+            maximum = max(maximum or 0, deficit)
+            intervals += int(deficit > 0)
+
+    job.metric('deficit_kw', maximum, 'kW')
+    job.metric('intervals', intervals if maximum is not None else None, 'count')
+
+
+def monthly_energy(job: Calculation) -> None:
+    """Разбить период по месяцу UTC. КИУМ допустим только за полный календарный месяц."""
+    export = job.read(job.device, job.channels)[TURBINE + 'export_kwh']
+    rated_kw = job.data.assets[job.device].get('rated_kw')
+    start = job.period.start
+
+    while start < job.period.end:
+        next_month = start.replace(year=start.year + int(start.month == 12),
+                                   month=start.month % 12 + 1, day=1, hour=0, minute=0)
+        end = min(job.period.end, next_month)
+        scope = Scope(job.device, Period(start, end))
+        offset = (start - job.period.start) // STEP
+        expected = (end - start) // STEP
+        values = [value for value in export.values[offset:offset + expected] if value is not None]
+        coverage = Coverage(expected, len(values), len(values))
+        energy_kwh = fsum(values) if values else None
+        factor = None
+        if (start.day == 1 and start.hour == start.minute == 0 and end == next_month
+                and len(values) == expected and rated_kw and rated_kw > 0):
+            factor = energy_kwh / (rated_kw * expected / 6)
+
+        job.metric('observed_mwh', energy_kwh / 1000 if values else None, 'MWh',
+                   scope=scope, coverage=coverage,
+                   quality=Quality.PARTIAL if 0 < len(values) < expected else None)
+        job.metric('capacity_factor', factor, '1', scope=scope, coverage=coverage)
+        job.apply(job.metric('present', len(values), 'count', scope=scope),
+                  job.metric('expected', expected, 'count', scope=scope))
+        start = end
+
+
+def _events(job: Calculation, device: str) -> list[Event]:
+    """Сохранить версии файлов и пример исходной строки каждого журнала."""
+    rows = job.data.journal(Scope(device, job.period))
+    references = {}
+    for _, source in rows:
+        references.setdefault(source.locator.split('#')[0], source)
+    job.sources.update(dict.fromkeys(references.values()))
+    if not rows:
+        job.limit(f'{job.check.goal}. {device} — нет записей, покрытие журнала неизвестно.')
+    return [event for event, _ in rows]
+
+
+def timeline(job: Calculation) -> None:
+    """Дать хронологическую сводку, не продолжая открытые события."""
+    entries = _events(job, job.device)
+    if not entries:
+        return
+    unknown = sum(event.end is None for event in entries)
+    job.apply(job.metric('unknown_ends', unknown, 'count'))
+    job.metric('records', len(entries), 'count')
+    for label, event in [('first', entries[0]), ('last', entries[-1])]:
+        job.metric('' + label, event.start.isoformat(), 'UTC')
+
+
+def stops(job: Calculation) -> None:
+    """Объединить закрытые Stop в пределах одной турбины и периода запроса."""
+    entries = _events(job, job.device)
+    if not entries:
+        return
+    spans = merge_stops(entries, job.period)
+    duration = sum((span.end - span.start).total_seconds() for span in spans)
+    job.apply(job.metric('union_seconds', duration, 's'))
+    job.metric('intervals', len(spans), 'count')
+
+
+def communication_groups(job: Calculation) -> None:
+    """Сравнить восстановления разных машин при точном совпадении начала связи."""
+    events = (
+        event for device in job.data.turbines for event in _events(job, device)
+        if event.start >= job.period.start
+    )
+    groups = recovery_times(events)
+    group_count = 0
+    for start, devices in groups.items():
+        last_recovery = max(devices.values())
+        spread_seconds = (last_recovery - min(devices.values())).total_seconds()
+        scope = Scope(job.device, Period(start, min(last_recovery, job.period.end)))
+        for device, restored in devices.items():
+            job.metric('recovered_at', restored.isoformat(), 'UTC', scope=scope, context=device)
+
+        matched = job.apply(job.metric('devices', len(devices), 'count', scope=scope),
+                            job.metric('spread', spread_seconds, 's', scope=scope))
+        if job.plan.selection_rule in matched:
+            group_count += 1
+
+    job.metric('group_count', group_count if groups else None, 'count')
+
+
+def repeats(job: Calculation) -> None:
+    """Разделять одинаковые коды с разными сообщениями и считать повторные типы."""
+    entries = _events(job, job.device)
+    if not entries:
+        return
+    events = (event for event in entries if event.start >= job.period.start)
+    counts = stop_counts(events, int(job.parameters['days']))
+    repeated_types = 0
+    for (_, code, message), (starts, peak) in counts.items():
+        context = f'{code} · {message}'
+        job.metric('closed_starts', starts, 'count', context=context)
+        fact = job.metric('peak_stops', peak, 'count', context=context)
+        if job.plan.selection_rule in job.apply(fact, context=context):
+            repeated_types += 1
+
+    job.data.repeats[job.scope] = repeated_types
+    job.metric('repeated_types', repeated_types, 'count')
+
+
+def priorities(job: Calculation) -> None:
+    """Сравнить рейтинг по известным и общим окнам отдельно от повторяемости Stop."""
+    devices = job.data.turbines
+    losses_by_device = {device: job.read(device, job.channels)[TOTAL_LOSS_CHANNEL].values
+                        for device in devices}
+    totals = {}
+    shared = dict.fromkeys(devices, 0.0)
+    for device, values in losses_by_device.items():
+        if any(value is not None for value in values):
+            totals[device] = fsum(max(value, 0) for value in values if value is not None)
+
+    common = 0
+    for row in zip(*losses_by_device.values()):
+        if None not in row:
+            common += 1
+            for device, value in zip(devices, row):
+                shared[device] += max(value, 0)
+
+    job.metric('common', common, 'count')
+    changes = overlap = None
+    if common:
+        original_order = sorted(totals, key=totals.get, reverse=True)
+        common_order = sorted(shared, key=shared.get, reverse=True)
+        changes = sum(left != right for left, right in zip(original_order, common_order))
+        for rank, device in enumerate(common_order, 1):
+            job.metric('common_rank', rank, 'count', context=device)
+        for rank, device in enumerate(original_order, 1):
+            job.metric('loss_rank', rank, 'count', context=device)
+
+    frequencies = {device: job.data.repeats.get(Scope(device, job.period)) for device in devices}
+    if frequencies and None not in frequencies.values() and max(frequencies.values()) > 0:
+        for rank, device in enumerate(sorted(frequencies, key=frequencies.get, reverse=True), 1):
+            job.metric('repeat_rank', rank, 'count', context=device)
+        if len(totals) == len(devices):
+            overlap = sum(totals[device] == max(totals.values()) and
+                          frequencies[device] == max(frequencies.values()) for device in devices)
+
+    job.apply(job.metric('rank_changes', changes, 'count'),
+              job.metric('shared_leaders', overlap, 'count'))
+
+
+def _samples(job: Calculation, device: str) -> Iterator[Sample]:
+    """Построить ряд в порядке полей Sample, сохраняя пропуски на общей сетке."""
+    columns = ('power_kw', 'rotor_rpm', 'ambient_c', 'oil_c', 'oil_pressure_bar',
+               'metal_particles', 'wind_speed_ms', 'wind_sensor_2_ms', 'wind_direction_deg',
+               'potential_kw', 'setpoint_kw', 'export_kwh', 'lost_kwh')
+    job.read(device, job.channels)
+    scope = Scope(device, job.period)
+    series_by_column = [job.data.series.get((scope, TURBINE + column)) for column in columns]
+    for index in range((job.period.end - job.period.start) // STEP):
+        yield Sample(device, *(channel.values[index] if channel else None
+                               for channel in series_by_column))
+
+
+def temperature(job: Calculation) -> None:
+    """Найти непрерывные серии нагрева относительно медианы рабочих аналогов."""
+    rated_kw = job.data.assets[job.device].get('rated_kw')
+    if not rated_kw or rated_kw <= 0:
+        job.limit('Нет номинальной мощности для выбора аналогов.')
+        return
+    devices = job.data.turbines
+    target = devices.index(job.device)
+    band = rated_kw * job.parameters['load_fraction']
+    comparable = 0
+    hot_times = []
+    samples = [_samples(job, device) for device in devices]
+    for index, fleet in enumerate(zip(*samples)):
+        delta = oil_delta(
+            fleet[target], fleet, band, minimum_peers=int(job.parameters['minimum_peers']),
+            ambient_band_c=job.parameters['ambient_band_c'],
+        )
+        if delta is not None:
+            comparable += 1
+            if delta > job.parameters['delta_c']:
+                hot_times.append(job.period.start + STEP * index)
+
+    job.metric('comparable_hours', comparable / 6, 'h')
+    accepted = []
+    for episode in series(hot_times):
+        scope = Scope(job.device, Period(episode[0], episode[-1] + STEP))
+        fact = job.metric('run_length', len(episode), 'count', scope=scope)
+        if job.plan.selection_rule in job.apply(fact):
+            accepted.append(episode)
+    job.data.hot_runs[job.scope] = accepted
+
+
+def pressure(job: Calculation) -> None:
+    """Для серий родительской проверки сопоставить давление с предшествующим часом."""
+    episodes = job.data.hot_runs.get(job.scope, [])
+    if not episodes:
+        job.limit('Нет подходящих эпизодов для сопоставления давления.')
+        return
+    samples = {job.period.start + STEP * index: sample
+               for index, sample in enumerate(_samples(job, job.device))}
+    for episode in episodes:
+        scope = Scope(job.device, Period(episode[0], episode[-1] + STEP))
+        delta = pressure_delta(
+            samples, episode, prior_steps=int(job.parameters['prior_steps']),
+            rotor_band_rpm=job.parameters['rotor_band_rpm'],
+        )
+        particles = [samples[time].particles for time in episode if samples[time].particles is not None]
+        job.apply(job.metric('pressure_delta', delta, 'bar', scope=scope))
+        job.metric('particle_peak', max(particles, default=None), 'count', scope=scope)
+
+
+def wind_bins(job: Calculation) -> None:
+    """Сравнить машины одинаковой высоты по общему диапазону скорости второго датчика."""
+    height = job.data.assets[job.device].get('height_m')
+    pairs = defaultdict(list)
+    target = list(_samples(job, job.device))
+    for peer in job.data.turbines:
+        if peer == job.device or not height or job.data.assets[peer].get('height_m') != height:
+            continue
+        for index, (left, right) in enumerate(zip(target, _samples(job, peer))):
+            if (left.power or 0) <= 0 or (right.power or 0) <= 0:
+                continue
+            if left.sensor is None or right.sensor is None:
+                continue
+            if not job.parameters['min_speed'] <= left.sensor < job.parameters['max_speed']:
+                continue
+            if int(left.sensor) == int(right.sensor):
+                pairs[peer, int(left.sensor)].append((left.power - right.power, index))
+
+    for (peer, speed), values in pairs.items():
+        context = f'{job.device}–{peer}, S2 [{speed}, {speed + 1}) м/с'
+        difference = median(value for value, _ in values)
+        days = {(job.period.start + index * STEP).date() for _, index in values}
+        job.metric('days', len(days), 'count', context=context)
+        job.metric('count', len(values), 'count', context=context)
+        job.apply(job.metric('median_delta', difference, 'kW', context=context),
+                  context=context)
+    job.data.wind_pairs[job.scope] = pairs
+
+
+def sectors(job: Calculation) -> None:
+    """Сравнить сектор на соседа с поперечным контролем в той же паре и группе ветра."""
+    directions = job.read(job.device, job.channels)[TURBINE + 'wind_direction_deg'].values
+    width = job.parameters['width_deg']
+    for (peer, speed), values in job.data.wind_pairs.get(job.scope, {}).items():
+        for device in (job.device, peer):
+            job.read(device, (TURBINE + 'power_kw', TURBINE + 'wind_sensor_2_ms'))
+        positions = [(job.data.assets[device].get('latitude'),
+                      job.data.assets[device].get('longitude')) for device in (job.device, peer)]
+        if any(None in point for point in positions):
+            continue
+        axis = bearing(*positions)
+        sector, control = [], []
+        for difference, index in values:
+            direction = directions[index]
+            if direction is None or not 0 <= direction <= 360:
+                continue
+            gap = angle_gap(direction, axis)
+            if gap <= width:
+                sector.append(difference)
+            elif abs(gap - 90) <= width:
+                control.append(difference)
+
+        if sector and control:
+            context = f'{job.device}–{peer}, S2 {speed}, ±{width}°, n={len(sector)}/{len(control)}'
+            job.apply(job.metric('sector_delta', median(sector), 'kW', context=context),
+                      job.metric('control_delta', median(control), 'kW', context=context),
+                      context=context)
+
+
+def balance(job: Calculation) -> None:
+    """Сопоставить парк и сетевой счётчик только на общих заполненных окнах."""
+    meters = [device for device, props in job.data.assets.items() if props.get('kind') == 'meter']
+    if len(meters) != 1 or not job.data.turbines:
+        job.limit('Не определён состав парка или сетевой счётчик.')
+        return
+    meter_key = 'meter_measurements.export_kwh'
+    meter = job.read(meters[0], (meter_key,))[meter_key]
+    export_key = TURBINE + 'export_kwh'
+    turbines = [job.read(device, (export_key,))[export_key] for device in job.data.turbines]
+
+    common = 0
+    farm_kwh = meter_kwh = 0.0
+    for measured, *exports in zip(meter.values, *(channel.values for channel in turbines)):
+        if measured is not None and None not in exports:
+            common += 1
+            meter_kwh += measured
+            farm_kwh += fsum(exports)
+
+    job.apply(job.metric('common', common, 'count'))
+    for key, value in [('farm', farm_kwh), ('meter', meter_kwh), ('difference', farm_kwh - meter_kwh)]:
+        job.metric(f'{key}_kwh', value if common else None, 'kWh')
+
+
+@dataclass(frozen=True, slots=True)
+class Operation:
+    """Контракт функции, включая допустимые показатели, параметры и способ отбора."""
+
+    calculate: Callable[[Calculation], None]
+    outputs: tuple[str, ...]
+    parameters: tuple[str, ...] = ()
+    selection: bool = False
+    summable: tuple[str, ...] = ()
+    covered: tuple[str, ...] = ()
+
+
+OPERATIONS = {
+    'monthly_energy': Operation(
+        monthly_energy, ('observed_mwh', 'capacity_factor', 'present', 'expected'),
+        covered=('observed_mwh', 'capacity_factor'),
+    ),
+    'losses': Operation(
+        losses, ('positive_kwh', 'negative_kwh', 'balance_kwh', 'largest_signed_residual_kwh',
+                 'absolute_residual_kwh'),
+        summable=('positive_kwh', 'negative_kwh', 'balance_kwh'),
+    ),
+    'priorities': Operation(
+        priorities, ('common', 'common_rank', 'loss_rank', 'repeat_rank', 'rank_changes',
+                     'shared_leaders'),
+    ),
+    'timeline': Operation(timeline, ('unknown_ends', 'records', 'first', 'last')),
+    'stops': Operation(stops, ('union_seconds', 'intervals')),
+    'communication': Operation(
+        communication_groups, ('devices', 'spread', 'recovered_at', 'group_count'), selection=True,
+    ),
+    'low_power': Operation(low_power, ('deficit_kw', 'intervals')),
+    'repeats': Operation(
+        repeats, ('closed_starts', 'peak_stops', 'repeated_types'), ('days',), selection=True,
+    ),
+    'temperature': Operation(
+        temperature, ('comparable_hours', 'run_length'),
+        ('delta_c', 'load_fraction', 'ambient_band_c', 'minimum_peers'), selection=True,
+    ),
+    'pressure': Operation(
+        pressure, ('pressure_delta', 'particle_peak'), ('prior_steps', 'rotor_band_rpm'),
+    ),
+    'wind_bins': Operation(wind_bins, ('days', 'count', 'median_delta'), ('min_speed', 'max_speed')),
+    'sectors': Operation(sectors, ('sector_delta', 'control_delta'), ('width_deg',)),
+    'balance': Operation(balance, ('common', 'farm_kwh', 'meter_kwh', 'difference_kwh')),
+    'coverage': Operation(
+        coverage_check, ('journal_records', 'longest_gap', 'present', 'expected'),
+        covered=('present', 'expected'),
+    ),
+}
+
+
+def sum_metrics(memory: WorkingMemory, parent: Check, children: tuple[Check, ...],
+                slots: tuple[str, ...]) -> None:
+    """Суммировать выбранные показатели одного периода и объединить покрытие."""
+    scopes = {child.scope for child in children}
+    for slot in slots:
+        key = f'{parent.goal}.{slot}'
+        parts = [fact for fact in memory.facts.values() if fact.key == key and fact.scope in scopes]
+        if (len(parts) != len(scopes) or any(part.coverage is None for part in parts)
+                or len({part.unit for part in parts}) != 1):
+            memory.record(parent, f'Нет сопоставимых итогов для {key}.', limitation=True)
+            return
+        coverage = Coverage(sum(part.coverage.expected for part in parts),
+                            sum(part.coverage.present for part in parts),
+                            sum(part.coverage.usable for part in parts))
+        quality = Quality.VALID if coverage.usable == coverage.expected else Quality.PARTIAL
+        if not coverage.usable:
+            has_missing = any(part.quality == Quality.MISSING for part in parts)
+            quality = Quality.MISSING if has_missing else Quality.NOT_LOADED
+        value = fsum(part.value for part in parts if part.value is not None)
+        sources = tuple(dict.fromkeys(source for part in parts for source in part.sources))
+        memory.retain(Fact(f'{parent.scope.object_id}:{key}:{parent.scope.period.start}',
+                           parent.scope, key, value if coverage.usable else None, parts[0].unit,
+                           quality, coverage, sources, None))
+
+
+AGGREGATIONS = {'sum': sum_metrics}
+
+
+def validate_operations(bundle: Bundle) -> None:
+    """Проверить исполнимость поставки до приёма запросов и открытия снимка."""
+    channels = {signal.key for signal in bundle.signals}
+    for plan in bundle.execution:
+        operation = OPERATIONS.get(plan.operation)
+        if operation is None:
+            raise ContractError(f'Неизвестная операция {plan.operation}')
+
+        slots = operation.outputs
+        available = {f'{plan.goal}.{slot}' for slot in slots}
+        if not available.issuperset(plan.required_facts):
+            raise ContractError(f'Неизвестный критерий результата {plan.goal}')
+        if not set(slots).issuperset(dict(plan.templates)):
+            raise ContractError(f'Неизвестный показатель сводки {plan.goal}')
+        for slot, template in plan.templates:
+            uses_coverage = any(tag in template for tag in ('{channels}', '{usable}', '{expected}'))
+            if uses_coverage and slot not in operation.covered + operation.summable:
+                raise ContractError(f'У показателя {slot} нет покрытия')
+        if not set(operation.summable).issuperset(plan.sum_slots):
+            raise ContractError(f'Недопустимое суммирование {plan.goal}')
+        if operation.selection != bool(plan.selection_rule):
+            raise ContractError(f'Не задано правило отбора {plan.goal}')
+        for condition, _ in plan.limitations:
+            operator, _, slot = condition.partition('.')
+            if condition == 'always':
+                continue
+            if operator == 'channel' and slot in channels and plan.projection == 'channels':
+                continue
+            if operator not in {'zero', 'missing', 'present'} or slot not in slots:
+                raise ContractError(f'Неизвестное условие ограничения {condition}')
+
+        parameters = dict(plan.parameters)
+        for name in ('days', 'minimum_peers', 'prior_steps'):
+            if name in parameters and type(parameters[name]) is not int:
+                raise ContractError(f'Ожидается целое значение {name}')
+        if parameters.keys() != set(operation.parameters):
+            raise ContractError(f'Неверный состав параметров {plan.goal}')
+        if plan.aggregate and plan.aggregate not in AGGREGATIONS:
+            raise ContractError(f'Неизвестная агрегация {plan.aggregate}')
+        if plan.operation == 'wind_bins' and parameters['min_speed'] >= parameters['max_speed']:
+            raise ContractError('Пустой диапазон скоростей ветра')

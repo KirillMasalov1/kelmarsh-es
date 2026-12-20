@@ -131,6 +131,10 @@ class LoaderTests(unittest.TestCase):
             shutil.copytree(ROOT, root, ignore=shutil.ignore_patterns('__pycache__'))
             shutil.copytree(ROOT.parent / 'database/mappings', root.parent / 'database/mappings')
             cases = (
+                ('goals/presentation', '{value}', '{value.__class__}'),
+                ('goals/presentation', '{channels}', '{channels:04}'),
+                ('goals/execution', 'selection_rule: LINK.01', 'selection_rule: POWER.01'),
+                ('goals/execution', 'minimum_peers: 3', 'minimum_peers: 0'),
                 ('manifest', 'WIND.01', 'UNKNOWN'),
                 ('manifest', 'scenarios.yaml', 'missing.yaml'),
                 ('frames/classes', 'Device: null', 'Device: MM92'),

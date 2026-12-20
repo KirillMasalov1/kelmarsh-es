@@ -160,6 +160,27 @@ class Schema:
 
 
 @dataclass(frozen=True, slots=True)
+class Execution:
+    """Способ разрешения области, вычисления и проверки результата одной цели."""
+
+    goal: str
+    operation: str
+    owner: str
+    calculations: tuple[str, ...]
+    channels: tuple[str, ...]
+    required_facts: tuple[str, ...]
+    explanation: bool
+    aggregate: str | None
+    projection: str | None
+    parameters: tuple[tuple[str, float], ...]
+    confirmations: tuple[tuple[str, str], ...]
+    sum_slots: tuple[str, ...]
+    selection_rule: str | None
+    templates: tuple[tuple[str, str], ...]
+    limitations: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Bundle:
     """Полная версия знаний для проверки и публикации в каталоге."""
 
@@ -171,6 +192,7 @@ class Bundle:
     productions: tuple[Production, ...]
     hypotheses: tuple[Hypothesis, ...] = ()
     schema: Schema | None = None
+    execution: tuple[Execution, ...] = ()
 
 
 class KnowledgeLoader(Protocol):

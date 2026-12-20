@@ -38,6 +38,7 @@ class Catalog:
         init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        """Проверить уникальность фреймов и правил, построить индексы связей."""
         frames: dict[str, Frame] = {}
         for frame in (*self.bundle.frames, *self.assets):
             if frame.id in frames:
@@ -113,6 +114,13 @@ class Catalog:
             if goal.entry in entries and not chain.isdisjoint(goal.classes)
         )
 
+    def goal(self, goal_id: str) -> Goal:
+        """Получить описание цели из общего индекса планировщика и отбора правил."""
+        try:
+            return self._goals[goal_id]
+        except KeyError:
+            raise ContractError(f'Неизвестная цель {goal_id}') from None
+
     def production(self, rule: Rule) -> Production:
         """Найти операцию и разрешённые выходы по ID и версии правила."""
         try:
@@ -126,8 +134,7 @@ class Catalog:
         Порядок поставки Bundle уже учитывает зависимости между правилами,
         поэтому он сохраняется. Правила других классов объекта пропускаются.
         """
-        if check.goal not in self._goals:
-            raise ContractError(f'Неизвестная цель {check.goal}')
+        self.goal(check.goal)
         chain = self.classes(check.scope.object_id)
         return tuple(
             production.rule for production in self.bundle.productions
@@ -214,7 +221,11 @@ def build_catalog(bundle: Bundle, assets: tuple[Frame, ...]) -> Catalog:
     origin = Source(bundle.version.name, bundle.version.version, 'frames/classes.yaml')
 
     def ancestors(class_id: str) -> tuple[str, ...]:
-        return (class_id, *(ancestors(parents[class_id]) if class_id in parents else ()))
+        """Развернуть проверенную иерархию от класса до корня для привязки слотов."""
+        chain = [class_id]
+        while chain[-1] in parents:
+            chain.append(parents[chain[-1]])
+        return tuple(chain)
 
     def characterize(owner_id: str, class_id: str, bound: tuple[Slot, ...]) -> list[Relation]:
         """Связать владельца с каналами слотов его классов и привязок позиции."""
