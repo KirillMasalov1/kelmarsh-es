@@ -9,7 +9,7 @@ import psycopg
 from sqlalchemy import create_engine
 
 from backend.catalog import build_catalog
-from backend.domain import Metric, Period, Quality, Scope, Source, StorageError
+from backend.domain import Fact, Metric, Period, Quality, Scope, Source, StorageError
 from backend.postgres_facts import read_assets, read_facts, read_snapshot, turbine_query
 from knowledge.loader import load_bundle
 
@@ -190,7 +190,7 @@ def check_facts() -> None:
         assert catalog.classes('1') == ('MM92', 'Turbine', 'Device')
         assert catalog.classes('Grid_Meter') == ('GridMeter', 'Device')
 
-        def read(start: datetime, minutes: int, *names: str):
+        def read(start: datetime, minutes: int, *names: str) -> tuple[Fact, ...]:
             scope = Scope('1', Period(start, start + timedelta(minutes=minutes)))
             metrics = [Metric(f'turbine_measurements.{name}', scope, 600) for name in names]
             with read_snapshot(engine) as conn:
@@ -198,7 +198,7 @@ def check_facts() -> None:
 
         start = datetime(2022, 1, 1, tzinfo=UTC)
         facts = read(start, 30, 'power_kw', 'lost_kwh', 'potential_kw')
-        assert [(f.quality, f.value) for f in facts] == [
+        assert [(fact.quality, fact.value) for fact in facts] == [
             (Quality.VALID, 0.0), (Quality.MISSING, None), (Quality.VALID, 7.0),
             (Quality.MISSING, None), (Quality.MISSING, None), (Quality.VALID, 2.0),
             (Quality.VALID, 4.0), (Quality.MISSING, None), (Quality.VALID, 9.0),
@@ -208,18 +208,18 @@ def check_facts() -> None:
             'Kelmarsh_SCADA_2022_4457.zip', 'sum-2022', 'turbine_measurements.power_kw#1'),)
         # 2021 загружен без оценок поставщика, 2020 не загружен совсем.
         edge = read(datetime(2021, 12, 31, 23, 50, tzinfo=UTC), 20, 'power_kw', 'potential_kw')
-        assert [(f.quality, f.value) for f in edge] == [
+        assert [(fact.quality, fact.value) for fact in edge] == [
             (Quality.MISSING, None), (Quality.VALID, 0.0),
             (Quality.NOT_LOADED, None), (Quality.VALID, 4.0),
         ], edge
         absent = read(datetime(2020, 1, 1, tzinfo=UTC), 10, 'power_kw')
-        assert [(f.quality, f.value, f.sources) for f in absent] == [
+        assert [(fact.quality, fact.value, fact.sources) for fact in absent] == [
             (Quality.NOT_LOADED, None, ())]
         # Чужая турбина не попадает в выборку.
         other = Scope('2', Period(start, start + timedelta(minutes=30)))
         with read_snapshot(engine) as conn:
             rows = read_facts(conn, (Metric('turbine_measurements.power_kw', other, 600),))
-        assert [f.value for f in rows] == [None, 99.0, None], rows
+        assert [fact.value for fact in rows] == [None, 99.0, None], rows
 
         try:
             with read_snapshot(engine) as conn:

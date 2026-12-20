@@ -26,9 +26,23 @@ def worker_resources() -> tuple[Catalog, Engine]:
     return build_catalog(bundle, assets), database
 
 
-def process_request(request: Request) -> Report:
-    """Передавать через границу процессов только запрос и компактный результат."""
-    catalog, database = worker_resources()
+class CatalogBuildError(RuntimeError):
+    """Каталог не собран из знаний и паспортов. Запрос пользователя здесь ни при чём."""
+
+
+def process_request(
+    request: Request, resources: Callable[[], tuple[Catalog, Engine]] = worker_resources,
+) -> Report:
+    """Передавать через границу процессов только запрос и компактный результат.
+
+    ContractError при подготовке ресурсов не вина запроса, поэтому он заменяется
+    на CatalogBuildError. Причина остаётся в цепочке исключений для журнала сервера.
+    ContractError из самого анализа по-прежнему означает несовместимый запрос.
+    """
+    try:
+        catalog, database = resources()
+    except ContractError as error:
+        raise CatalogBuildError('Каталог знаний и паспортов не собран') from error
     return run_analysis(request, catalog, database)
 
 
@@ -66,6 +80,9 @@ class AnalysisQueue:
                     report = await loop.run_in_executor(pool, self.handler, request)
                 except NotImplementedError:
                     error = Problem('not_implemented', 'Этап экспертизы ещё не реализован')
+                except CatalogBuildError:
+                    logging.exception('Каталог не собран для %s', run_id)
+                    error = Problem('failed', 'Каталог объектов не собран')
                 except ContractError:
                     error = Problem('invalid', 'Запрос несовместим с каталогом')
                 except StorageError:

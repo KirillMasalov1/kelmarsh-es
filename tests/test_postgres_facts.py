@@ -1,6 +1,7 @@
 """Контракт запроса и фактов F02 без подключения к серверу."""
 
 import unittest
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -9,7 +10,9 @@ import psycopg
 from sqlalchemy import create_engine
 from sqlalchemy.dialects import postgresql
 
-from backend.domain import ContractError, Metric, Period, Quality, Scope, Source, StorageError
+from backend.domain import (
+    ContractError, Fact, Metric, Period, Quality, Scope, Source, StorageError,
+)
 from backend.postgres_facts import (
     _channels, read_facts, read_snapshot, turbine_query, window_facts, worker_database,
 )
@@ -48,10 +51,18 @@ class QueryTests(unittest.TestCase):
                 turbine_query(batch)
 
 
+def refused_connection() -> psycopg.Connection:
+    """Подключиться к порту, где нет сервера, и получить отказ."""
+    return psycopg.connect(host='127.0.0.1', port=1, connect_timeout=2)
+
+
 class FactTests(unittest.TestCase):
     """Различие нуля, пропуска, незагруженного источника и подозрительного окна."""
 
-    def facts(self, rows, minutes=50, years=(2022,), start=START):
+    def facts(
+        self, rows: Sequence[Sequence], minutes: int = 50, years: Sequence[int] = (2022,),
+        start: datetime = START,
+    ) -> tuple[Fact, ...]:
         """Собрать факты по мощности и потерям для окна заданной длины."""
         scope = Scope('1', Period(start, start + timedelta(minutes=minutes)))
         sources = {key: {year: ARCHIVE for year in years} for key in (POWER_KEY, LOST_KEY)}
@@ -67,15 +78,15 @@ class FactTests(unittest.TestCase):
         ]
         facts = self.facts(rows)
         power, lost = facts[:5], facts[5:]
-        self.assertEqual([f.key for f in facts], [POWER_KEY] * 5 + [LOST_KEY] * 5)
-        self.assertEqual([f.quality for f in power], [
+        self.assertEqual([fact.key for fact in facts], [POWER_KEY] * 5 + [LOST_KEY] * 5)
+        self.assertEqual([fact.quality for fact in power], [
             Quality.VALID, Quality.MISSING, Quality.SUSPECT, Quality.SUSPECT, Quality.VALID])
-        self.assertEqual([f.value for f in power], [0.0, None, None, None, 5.5])
-        self.assertEqual([f.quality for f in lost], [
+        self.assertEqual([fact.value for fact in power], [0.0, None, None, None, 5.5])
+        self.assertEqual([fact.quality for fact in lost], [
             Quality.MISSING, Quality.MISSING, Quality.SUSPECT, Quality.SUSPECT, Quality.VALID])
         self.assertEqual([power[0].unit, lost[0].unit], ['kW', 'kWh'])
-        self.assertEqual([(f.coverage.expected, f.coverage.present, f.coverage.usable)
-                          for f in power], [(1, 1, 1), (1, 0, 0), (1, 1, 0), (1, 1, 0), (1, 1, 1)])
+        self.assertEqual([(fact.coverage.expected, fact.coverage.present, fact.coverage.usable)
+                          for fact in power], [(1, 1, 1), (1, 0, 0), (1, 1, 0), (1, 1, 0), (1, 1, 1)])
         self.assertEqual(lost[2].coverage.present, 1)
         self.assertEqual(lost[0].coverage.present, 0)
         self.assertEqual(power[0].sources, (ARCHIVE,))
@@ -84,11 +95,11 @@ class FactTests(unittest.TestCase):
     def test_windows(self) -> None:
         """Окна идут подряд по сетке, ID уникальны, ссылок на производителя нет."""
         facts = self.facts([], minutes=30)
-        scopes = [f.scope.period for f in facts[:3]]
-        self.assertEqual([p.start for p in scopes], [START, START + STEP, START + 2 * STEP])
-        self.assertTrue(all(p.end - p.start == STEP for p in scopes))
-        self.assertEqual(len({f.id for f in facts}), 6)
-        self.assertTrue(all(f.derived_by is None and f.value is None for f in facts))
+        scopes = [fact.scope.period for fact in facts[:3]]
+        self.assertEqual([period.start for period in scopes], [START, START + STEP, START + 2 * STEP])
+        self.assertTrue(all(period.end - period.start == STEP for period in scopes))
+        self.assertEqual(len({fact.id for fact in facts}), 6)
+        self.assertTrue(all(fact.derived_by is None and fact.value is None for fact in facts))
         self.assertEqual(self.facts([], minutes=10)[0].scope.object_id, '1')
 
     def test_not_loaded(self) -> None:
@@ -96,7 +107,7 @@ class FactTests(unittest.TestCase):
         start = datetime(2021, 12, 31, 23, 50, tzinfo=UTC)
         rows = [('1', start + STEP, 2.0, 3.0)]
         facts = self.facts(rows, minutes=30, start=start)[:3]
-        self.assertEqual([f.quality for f in facts],
+        self.assertEqual([fact.quality for fact in facts],
                          [Quality.NOT_LOADED, Quality.VALID, Quality.MISSING])
         self.assertEqual((facts[0].value, facts[0].sources), (None, ()))
         self.assertEqual(facts[0].coverage.present, 0)
@@ -126,8 +137,7 @@ class StorageTests(unittest.TestCase):
 
     def test_unreachable(self) -> None:
         """Отказ соединения не раскрывает драйвер и настройки."""
-        engine = create_engine('postgresql+psycopg://', creator=lambda: psycopg.connect(
-            host='127.0.0.1', port=1, connect_timeout=2))
+        engine = create_engine('postgresql+psycopg://', creator=refused_connection)
         with self.assertRaises(StorageError), read_snapshot(engine):
             self.fail('снимок не должен открыться')
 

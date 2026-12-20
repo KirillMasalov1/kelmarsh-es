@@ -139,7 +139,8 @@ class Catalog:
 def _check_properties(device: Frame, chain: tuple[str, ...], schema: Schema,
                       slots: dict[tuple[str, str], Slot]) -> None:
     """Сверить паспорт устройства с объявленными статическими слотами."""
-    attributes = {a.key: a for a in schema.attributes if a.owner in chain}
+    attributes = {attribute.key: attribute for attribute in schema.attributes
+                  if attribute.owner in chain}
     keys = [prop.key for prop in device.properties]
     if len(set(keys)) != len(keys):
         raise ContractError(f'{device.id}: повтор паспортного свойства')
@@ -178,8 +179,10 @@ def _device_class(device: Frame, schema: Schema) -> tuple[str, Model | None, Pro
     base = dict(schema.devices).get(kind.value) if kind else None
     if base is None:
         raise ContractError(f'{device.id}: неизвестный вид устройства')
-    identity = tuple(props[key].value if key in props else None for key in ('manufacturer', 'model'))
-    model = next((m for m in schema.models if (m.manufacturer, m.model) == identity), None)
+    manufacturer, model_name = (props.get(key) for key in ('manufacturer', 'model'))
+    identity = (manufacturer and manufacturer.value, model_name and model_name.value)
+    model = next((template for template in schema.models
+                  if (template.manufacturer, template.model) == identity), None)
     if model and model.base != base:
         raise ContractError(f'{device.id}: модель {model.class_id} несовместима с видом')
     return (model.class_id, model, props['model']) if model else (base, None, kind)
@@ -200,11 +203,11 @@ def build_catalog(bundle: Bundle, assets: tuple[Frame, ...]) -> Catalog:
     schema = bundle.schema
     if schema is None:
         raise ContractError('Для каталога нужна схема физической модели')
-    farms = [r.subject for r in bundle.relations
-             if r.predicate == 'INSTANCE_OF' and r.target == 'Farm']
+    farms = [edge.subject for edge in bundle.relations
+             if edge.predicate == 'INSTANCE_OF' and edge.target == 'Farm']
     if len(farms) != 1:
         raise ContractError('В поставке должен быть ровно один парк')
-    parents = {r.subject: r.target for r in bundle.relations if r.predicate == 'IS_A'}
+    parents = {edge.subject: edge.target for edge in bundle.relations if edge.predicate == 'IS_A'}
     class_slots = {frame.id: frame.slots for frame in bundle.frames if frame.kind == 'class'}
     slots = {(owner, slot.key): slot for owner, items in class_slots.items() for slot in items}
     signals = {signal.key: signal for signal in bundle.signals}
@@ -214,9 +217,12 @@ def build_catalog(bundle: Bundle, assets: tuple[Frame, ...]) -> Catalog:
         return (class_id, *(ancestors(parents[class_id]) if class_id in parents else ()))
 
     def characterize(owner_id: str, class_id: str, bound: tuple[Slot, ...]) -> list[Relation]:
-        keys = [slot.signal for owner in ancestors(class_id) for slot in class_slots[owner]
-                if slot.signal] + [slot.signal for slot in bound if slot.signal]
-        if len(set(keys)) != len(keys) or not set(keys) <= signals.keys():
+        """Связать владельца с каналами слотов его классов и привязок позиции."""
+        declared = [slot for owner in ancestors(class_id) for slot in class_slots[owner]]
+        declared.extend(bound)
+        keys = [slot.signal for slot in declared if slot.signal]
+        unknown = set(keys) - signals.keys()
+        if unknown or len(set(keys)) != len(keys):
             raise ContractError(f'{owner_id}: повторная или неизвестная привязка канала')
         return [Relation(owner_id, 'CHARACTERIZED_BY', key, signals[key].source) for key in keys]
 

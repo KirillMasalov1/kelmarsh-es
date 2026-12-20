@@ -73,9 +73,10 @@ class ProductionTests(unittest.TestCase):
         production = self.reload()['LOSS.R02']
         catalog = Mock()
         catalog.production.return_value = production
-        catalog.relations.side_effect = [(Mock(target='MM92'),), (Mock(target='Turbine'),), ()]
+        catalog.classes.return_value = ('MM92', 'Turbine')
         memory = Memory((fact('downtime_kwh', 3),), (), (), ())
         result = RuleEvaluator().evaluate(CHECK, production.rule, memory, catalog)
+        catalog.classes.assert_called_once_with(CHECK.scope.object_id)
         self.assertEqual(result.testimony[0].hypothesis, 'H_STOP')
         self.assertEqual(result.testimony[0].decision_id, result.decision.id)
         self.assertEqual(result.findings[0].decision_ids, (result.decision.id,))

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import date, timedelta
 from functools import cache
 
+import psycopg
 from database.importer.load import mapping
 from database.importer.main import connect
 from knowledge.schema import PASSPORT, header_unit
@@ -92,7 +93,7 @@ def turbine_query(metrics: Sequence[Metric]) -> Select:
     keys = dict.fromkeys(metric.key for metric in metrics)
     columns = _TURBINE.c
     return (
-        select(columns.device_id, columns.measured_at, *(_COLUMNS[k] for k in keys))
+        select(columns.device_id, columns.measured_at, *(_COLUMNS[key] for key in keys))
         .where(
             columns.device_id == scope.object_id,
             columns.measured_at >= start,
@@ -154,29 +155,44 @@ def _channels() -> dict[str, tuple[str, str | None]]:
     }
 
 
-def _loaded_archives(
-    connection: Connection, keys: Sequence[str], object_id: str,
+def _scada_archives(connection: Connection) -> dict[str, tuple[int, str]]:
+    """Прочитать загруженные годовые архивы SCADA: файл → (год, контрольная сумма)."""
+    archives = {}
+    for file_name, checksum in connection.execute(
+        select(_IMPORTS.c.source_file, _IMPORTS.c.checksum)
+    ):
+        match = _SCADA_ARCHIVE.match(file_name)
+        if match:
+            archives[file_name] = int(match[1]), checksum
+    return archives
+
+
+def _finished_imports(connection: Connection) -> dict[str, set[str]]:
+    """Прочитать архивы с отметкой об окончании импорта для групп полей."""
+    return {
+        group: set(connection.execute(select(marker.c.source_file)).scalars())
+        for group, marker in _MARKERS.items()
+    }
+
+
+def _archive_sources(
+    archives: Mapping[str, tuple[int, str]], finished: Mapping[str, set[str]],
+    keys: Sequence[str], object_id: str,
 ) -> dict[str, dict[int, Source]]:
-    """Найти по каждому каналу загруженные годовые архивы SCADA.
+    """Привязать к каждому каналу источники его загруженных годовых архивов.
 
     Поля оборудования и оценок поставщика считаются загруженными только при
     отметке об окончании их импорта для того же архива.
     """
-    archives = {}
-    for name, checksum in connection.execute(select(_IMPORTS.c.source_file, _IMPORTS.c.checksum)):
-        match = _SCADA_ARCHIVE.match(name)
-        if match:
-            archives[name] = int(match[1]), checksum
-    finished = {group: set(connection.execute(select(marker.c.source_file)).scalars())
-                for group, marker in _MARKERS.items()}
-    return {
-        key: {
-            year: Source(name, checksum, f'{key}#{object_id}')
-            for name, (year, checksum) in archives.items()
-            if _channels()[key][0] not in finished or name in finished[_channels()[key][0]]
+    sources: dict[str, dict[int, Source]] = {}
+    for key in keys:
+        group = _channels()[key][0]
+        sources[key] = {
+            year: Source(file_name, checksum, f'{key}#{object_id}')
+            for file_name, (year, checksum) in archives.items()
+            if group not in finished or file_name in finished[group]
         }
-        for key in keys
-    }
+    return sources
 
 
 def window_facts(
@@ -202,8 +218,10 @@ def window_facts(
     by_window = defaultdict(list)
     for row in rows:
         by_window[(row[1] - start) // step].append(row)
-    windows = [Scope(scope.object_id, Period(start + i * step, start + (i + 1) * step))
-               for i in range((end - start) // step)]
+    windows = [
+        Scope(scope.object_id, Period(start + number * step, start + (number + 1) * step))
+        for number in range((end - start) // step)
+    ]
     full, empty = Coverage(1, 1, 1), Coverage(1, 0, 0)
     facts = []
     for offset, key in enumerate(keys, start=2):
@@ -243,11 +261,13 @@ def read_facts(connection: Connection, metrics: tuple[Metric, ...]) -> tuple[Fac
     keys = tuple(dict.fromkeys(metric.key for metric in metrics))
     scope = metrics[0].scope
     rows = connection.execute(query).all()
-    sources = _loaded_archives(connection, keys, scope.object_id)
+    sources = _archive_sources(
+        _scada_archives(connection), _finished_imports(connection), keys, scope.object_id,
+    )
     return window_facts(scope, keys, rows, sources)
 
 
-def _connect():
+def _connect() -> psycopg.Connection:
     """Подключиться по настройкам .env, не раскрывая их в тексте ошибки."""
     try:
         return connect()

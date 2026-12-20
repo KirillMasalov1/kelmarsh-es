@@ -5,12 +5,13 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import cache
 
-from backend.catalog import build_catalog
+from backend.catalog import Catalog, build_catalog
 from backend.domain import (
-    Check, ContractError, Coverage, Fact, Frame, Memory, Mode, Period, Property, Quality, Scope,
-    Source,
+    Check, ContractError, Coverage, Fact, Frame, Memory, Mode, Period, Property, Quality,
+    Relation, Scope, Source,
 )
 from backend.evaluator import RuleEvaluator
+from knowledge.definitions import Bundle
 from knowledge.loader import load_bundle
 
 START = datetime(2022, 1, 1, tzinfo=UTC)
@@ -18,12 +19,12 @@ PASSPORT = Source('Kelmarsh_WT_static.csv', 'md5', 'turbines')
 
 
 @cache
-def bundle():
+def bundle() -> Bundle:
     """Загрузить настоящую поставку один раз для всех проверок."""
     return load_bundle()
 
 
-def device(device_id: str, kind: str | None = 'turbine', **extra) -> Frame:
+def device(device_id: str, kind: str | None = 'turbine', **extra: object) -> Frame:
     """Создать паспорт с названием и видом. Значение None удаляет свойство."""
     values = {'title': f'Устройство {device_id}', 'kind': kind} | extra
     units = {'rated_kw': 'kW', 'height_m': 'm'}
@@ -33,7 +34,7 @@ def device(device_id: str, kind: str | None = 'turbine', **extra) -> Frame:
     ))
 
 
-def turbine(device_id: str, **extra) -> Frame:
+def turbine(device_id: str, **extra: object) -> Frame:
     """Создать паспорт турбины Senvion MM92."""
     return device(device_id, **{
         'manufacturer': 'Senvion', 'model': 'MM92', 'rated_kw': 2050.0, 'height_m': 78.5,
@@ -41,16 +42,17 @@ def turbine(device_id: str, **extra) -> Frame:
     } | extra)
 
 
-def catalog():
+def catalog() -> Catalog:
     """Собрать каталог из двух турбин, счётчика и PMU."""
     return build_catalog(bundle(), (
         turbine('1'), turbine('2'), device('Grid_Meter', 'meter'), device('PMU', 'pmu'),
     ))
 
 
-def channels(cat, object_id: str) -> set[str]:
+def channels(cat: Catalog, object_id: str) -> set[str]:
     """Собрать каналы устройства и всех его узлов."""
-    ids = [object_id, *(f.id for f in cat.assets if f.id.startswith(object_id + '/'))]
+    nodes = [frame.id for frame in cat.assets if frame.id.startswith(object_id + '/')]
+    ids = [object_id, *nodes]
     return {edge.target for item in ids for edge in cat.relations(item, 'CHARACTERIZED_BY')}
 
 
@@ -71,18 +73,37 @@ class CatalogTests(unittest.TestCase):
         )
         self.assertEqual(cat.frame('1').properties[0].value, 'Устройство 1')
 
+    def test_class_chain_errors(self) -> None:
+        """Цепочка классов отвергает цикл, двух родителей и два класса экземпляра."""
+        base = catalog()
+        without_parent = tuple(
+            edge for edge in bundle().relations
+            if (edge.subject, edge.predicate) != ('Turbine', 'IS_A')
+        )
+        extra = {
+            'цикл': (without_parent, Relation('Turbine', 'IS_A', 'MM92', PASSPORT)),
+            'два родителя': (bundle().relations, Relation('Turbine', 'IS_A', 'GridMeter', PASSPORT)),
+            'два класса': (bundle().relations, Relation('1', 'INSTANCE_OF', 'Turbine', PASSPORT)),
+        }
+        for name, (relations, edge) in extra.items():
+            broken = Catalog(replace(bundle(), relations=(*relations, edge)), base.assets, base.links)
+            with self.subTest(name), self.assertRaises(ContractError):
+                broken.classes('1')
+        for name in ('1/rotor', '1/rotor/blade/A'):
+            self.assertEqual(base.classes(name)[-1], 'Component')
+
     def test_nodes(self) -> None:
         """Каждая машина получает собственное дерево узлов и позиции."""
         cat = catalog()
         for number in ('1', '2'):
             nodes = [frame.id for frame in cat.assets if frame.id.startswith(number + '/')]
             self.assertEqual(len(nodes), 20)
-        first, second = ('%s/drivetrain/gearbox/lubrication' % n for n in '12')
+        first, second = (f'{number}/drivetrain/gearbox/lubrication' for number in '12')
         self.assertEqual(cat.classes(first), cat.classes(second))
         self.assertEqual(cat.relations(first, 'PART_OF')[0].target, '1/drivetrain/gearbox')
         self.assertEqual(cat.relations(second, 'PART_OF')[0].target, '2/drivetrain/gearbox')
         blade = cat.frame('1/rotor/blade/B')
-        self.assertEqual([(p.key, p.value) for p in blade.properties], [('position', 'B')])
+        self.assertEqual([(prop.key, prop.value) for prop in blade.properties], [('position', 'B')])
         self.assertEqual(
             [edge.subject for edge in cat.incoming('1/rotor/blade/A', 'ACTS_ON')], ['1/pitch'],
         )
@@ -108,15 +129,18 @@ class CatalogTests(unittest.TestCase):
         """Неизвестная модель остаётся базовым классом без узлов."""
         cat = build_catalog(bundle(), (device('9', manufacturer='Acme', model='X1'),))
         self.assertEqual(cat.classes('9'), ('Turbine', 'Device'))
-        self.assertEqual([f.id for f in cat.assets], ['9'])
+        self.assertEqual([frame.id for frame in cat.assets], ['9'])
 
     def test_unknown_ids(self) -> None:
         """Неизвестный объект отвергается во всех запросах."""
         cat = catalog()
-        for call in (cat.frame, lambda i: cat.relations(i, 'IS_A'), lambda i: cat.incoming(i, 'IS_A'),
-                     cat.classes):
-            with self.subTest(call=call), self.assertRaises(ContractError):
-                call('7')
+        for method in (cat.frame, cat.classes):
+            with self.subTest(method=method.__name__), self.assertRaises(ContractError):
+                method('7')
+        with self.assertRaises(ContractError):
+            cat.relations('7', 'IS_A')
+        with self.assertRaises(ContractError):
+            cat.incoming('7', 'IS_A')
         self.assertEqual(cat.relations('1', 'NO_SUCH'), ())
         with self.assertRaises(ContractError):
             cat.classes('Turbine')
@@ -151,7 +175,10 @@ class CatalogTests(unittest.TestCase):
         """Режим выбирает цели по классу объекта и способу входа."""
         cat = catalog()
         scope = Scope('1', Period(START, START + timedelta(minutes=10)))
-        goals = lambda mode: [check.goal for check in cat.checks(scope, mode)]
+
+        def goals(mode: Mode) -> list[str]:
+            return [check.goal for check in cat.checks(scope, mode)]
+
         self.assertEqual(goals(Mode.COMPREHENSIVE),
                          ['F01', 'F02', 'F04', 'F05', 'F06', 'F07', 'F08', 'F09', 'F14'])
         self.assertEqual(goals(Mode.TARGETED),
