@@ -9,7 +9,6 @@ from httpx import ASGITransport, AsyncClient
 
 from backend.catalog import Catalog, build_catalog
 from backend.domain import ContractError, Frame, Property, Report, Request, Source, StorageError
-from backend.engine import run_analysis
 from backend.main import create_app
 from backend.tasks import AnalysisQueue, CatalogBuildError, process_request
 from knowledge.loader import load_bundle
@@ -46,11 +45,6 @@ def corrupted_resources() -> tuple[Catalog, None]:
     return build_catalog(load_bundle(), (device('1', None),)), None
 
 
-def unfinished_engine(request: Request) -> Report:
-    """Запустить настоящий движок на каталоге из паспорта без обращения к БД."""
-    return process_request(request, synthetic_resources)
-
-
 def corrupted_passport(request: Request) -> Report:
     """Выполнить подготовку ресурсов процесса с повреждённым паспортом."""
     return process_request(request, corrupted_resources)
@@ -58,8 +52,7 @@ def corrupted_passport(request: Request) -> Report:
 
 def unknown_object(request: Request) -> Report:
     """Спросить у настоящего каталога объект, которого в нём нет."""
-    synthetic_catalog().checks(request.scope, request.mode)
-    return Report(request, (), (), (), (), '', ())
+    return process_request(request, synthetic_resources)
 
 
 def unavailable_database(request: Request) -> Report:
@@ -104,17 +97,6 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(int(result['report']['summary']), os.getpid())
         await asyncio.sleep(0.4)
         self.assertEqual((await client.get(self.url)).status_code, 404)
-
-    async def test_unfinished_stage(self) -> None:
-        """Настоящий движок явно обозначает незавершённую экспертизу."""
-        queue = AnalysisQueue(unfinished_engine)
-        client = await self.client(queue)
-        await client.post(self.path, json=self.payload)
-        await asyncio.wait_for(queue.pending.join(), 15)
-        result = (await client.get(self.url)).json()
-        self.assertEqual(result['status'], 'failed')
-        self.assertEqual(result['error']['code'], 'not_implemented')
-        self.assertIsNone(result['report'])
 
     async def test_storage_failure(self) -> None:
         """Недоступная БД даёт публичную ошибку unavailable без внутренних подробностей."""

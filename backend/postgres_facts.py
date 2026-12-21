@@ -12,9 +12,12 @@ from database.importer.load import mapping
 from database.importer.main import connect
 from knowledge.schema import PASSPORT, header_unit
 from sqlalchemy import DateTime, Float, Select, String, column, create_engine, select, table
+from sqlalchemy import text
+from sqlalchemy.sql.selectable import TableClause
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
+from .features import Event
 from .domain import (
     ContractError, Coverage, Fact, Frame, Metric, Period, Property, Quality, Scope, Source,
     StorageError,
@@ -24,13 +27,7 @@ _FIELDS = (
     'power_kw', 'potential_kw', 'lost_kwh', 'downtime_kwh',
     'performance_kwh', 'curtailment_kwh', 'theoretical_kwh',
 )
-_TURBINE = table(
-    'turbine_measurements',
-    column('device_id', String),
-    column('measured_at', DateTime(timezone=True)),
-    *(column(name, Float) for name in _FIELDS),
-)
-_COLUMNS = {f'{_TURBINE.name}.{name}': _TURBINE.c[name] for name in _FIELDS}
+F02_CHANNELS = tuple(f'turbine_measurements.{name}' for name in _FIELDS)
 
 _PASSPORT_FILE = 'Kelmarsh_WT_static.csv'
 _PASSPORT_MIGRATION = '001_devices.sql'
@@ -63,7 +60,7 @@ def read_snapshot(engine: Engine) -> Iterator[Connection]:
     """
     try:
         with engine.connect() as conn:
-            conn.execution_options(isolation_level='REPEATABLE READ')
+            conn.execution_options(isolation_level='REPEATABLE READ', archive_cache={})
             with conn.begin():
                 conn.exec_driver_sql('SET TRANSACTION READ ONLY')
                 conn.exec_driver_sql("SET LOCAL TIME ZONE 'UTC'")
@@ -85,15 +82,16 @@ def turbine_query(metrics: Sequence[Metric]) -> Select:
             raise ContractError('Ожидаются границы десятиминутных окон UTC')
     if start >= end:
         raise ContractError('Период должен иметь положительную длительность')
+    measurements = _measurement_table()
     for metric in metrics:
         if metric.scope != scope or metric.step_seconds != 600:
             raise ContractError('Пакет требует общей области и шага 600 секунд')
-        if metric.key not in _COLUMNS:
-            raise ContractError(f'Неизвестное измерение F02 {metric.key}')
+        if metric.key not in _channels():
+            raise ContractError(f'Неизвестное измерение турбины {metric.key}')
     keys = dict.fromkeys(metric.key for metric in metrics)
-    columns = _TURBINE.c
+    columns = measurements.c
     return (
-        select(columns.device_id, columns.measured_at, *(_COLUMNS[key] for key in keys))
+        select(columns.device_id, columns.measured_at, *(columns[key.split('.')[1]] for key in keys))
         .where(
             columns.device_id == scope.object_id,
             columns.measured_at >= start,
@@ -155,8 +153,21 @@ def _channels() -> dict[str, tuple[str, str | None]]:
     }
 
 
+@cache
+def _measurement_table() -> TableClause:
+    """Разрешить только столбцы из проверенных карт импорта турбины."""
+    return table(
+        'turbine_measurements', column('device_id', String),
+        column('measured_at', DateTime(timezone=True)),
+        *(column(key.split('.')[1], Float) for key in _channels()),
+    )
+
+
 def _scada_archives(connection: Connection) -> dict[str, tuple[int, str]]:
     """Прочитать загруженные годовые архивы SCADA: файл → (год, контрольная сумма)."""
+    cache = connection.get_execution_options().get('archive_cache', {})
+    if 'scada' in cache:
+        return cache['scada']
     archives = {}
     for file_name, checksum in connection.execute(
         select(_IMPORTS.c.source_file, _IMPORTS.c.checksum)
@@ -164,15 +175,20 @@ def _scada_archives(connection: Connection) -> dict[str, tuple[int, str]]:
         match = _SCADA_ARCHIVE.match(file_name)
         if match:
             archives[file_name] = int(match[1]), checksum
+    cache['scada'] = archives
     return archives
 
 
 def _finished_imports(connection: Connection) -> dict[str, set[str]]:
     """Прочитать архивы с отметкой об окончании импорта для групп полей."""
-    return {
+    cache = connection.get_execution_options().get('archive_cache', {})
+    if 'finished' in cache:
+        return cache['finished']
+    cache['finished'] = {
         group: set(connection.execute(select(marker.c.source_file)).scalars())
         for group, marker in _MARKERS.items()
     }
+    return cache['finished']
 
 
 def _archive_sources(
@@ -193,6 +209,30 @@ def _archive_sources(
             if group not in finished or file_name in finished[group]
         }
     return sources
+
+
+def read_events(connection: Connection, scope: Scope) -> tuple[tuple[Event, Source], ...]:
+    """Выбрать пересечения закрытых событий и начала открытых с исходной строкой."""
+    query = text("""
+        SELECT device_id, started_at, ended_at, status, code, message, source_file, source_row
+        FROM events
+        WHERE device_id = :device AND started_at < :end
+          AND (started_at >= :start OR ended_at > :start)
+        ORDER BY started_at, source_file, source_row
+    """)
+    archives = {year: Source(name, checksum, 'imports')
+                for name, (year, checksum) in _scada_archives(connection).items()}
+    rows = connection.execute(query, {
+        'device': scope.object_id, 'start': scope.period.start, 'end': scope.period.end,
+    })
+    events = []
+    for device, start, end, status, code, message, filename, number in rows:
+        archive = archives.get(start.year)
+        if archive is None:
+            raise StorageError('Неизвестная версия журнала событий')
+        source = Source(archive.name, archive.version, f'{filename}#{number}')
+        events.append((Event(device, start, end, status, code, message), source))
+    return tuple(events)
 
 
 def window_facts(
