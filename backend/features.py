@@ -3,7 +3,6 @@
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
-from itertools import groupby
 from math import atan2, cos, degrees, radians
 from statistics import median
 from typing import NamedTuple
@@ -27,8 +26,8 @@ class Event(NamedTuple):
 def merge_stops(events: Iterable[Event], period: Period) -> list[Period]:
     """Объединить закрытые Stop одной машины после обрезки по запросу."""
     spans = sorted(
-        (max(period.start, e.start), min(period.end, e.end))
-        for e in events if e.status == 'Stop' and e.end is not None
+        (max(period.start, event.start), min(period.end, event.end))
+        for event in events if event.status == 'Stop' and event.end is not None
     )
     result: list[Period] = []
     for start, end in spans:
@@ -41,35 +40,61 @@ def merge_stops(events: Iterable[Event], period: Period) -> list[Period]:
     return result
 
 
+def recovery_times(events: Iterable[Event]) -> dict[datetime, dict[str, datetime]]:
+    """Сгруппировать закрытые Communication по точному началу и машине.
+
+    В хронологическом порядке вернуть для каждой машины позднейшее
+    восстановление. Открытые и неположительные интервалы исключаются.
+    """
+    recoveries = defaultdict(dict)
+    for event in events:
+        if event.status != 'Communication' or event.end is None or event.end <= event.start:
+            continue
+        devices = recoveries[event.start]
+        devices[event.device] = max(devices.get(event.device, event.start), event.end)
+    return dict(sorted(recoveries.items()))
+
+
 def communication(events: Iterable[Event]) -> list[tuple[datetime, int, float]]:
-    """Сосчитать разные машины с общим началом и разброс окончаний в секундах."""
-    closed = [e for e in events if e.status == 'Communication' and e.end and e.end > e.start]
+    """Вернуть начало, число машин и разброс восстановлений в секундах для аудита."""
     groups = []
-    for time, group in groupby(sorted(closed, key=lambda e: e.start), key=lambda e: e.start):
-        ends = {}
-        for event in group:
-            ends[event.device] = max(ends.get(event.device, time), event.end)
-        groups.append((time, len(ends), (max(ends.values()) - min(ends.values())).total_seconds()))
+    for start, devices in recovery_times(events).items():
+        spread = max(devices.values()) - min(devices.values())
+        groups.append((start, len(devices), spread.total_seconds()))
     return groups
 
 
-def repeated_stops(events: Iterable[Event], days: int = 7) -> list[int]:
-    """Максимум отдельных эпизодов за скользящее окно по каждому типу Stop."""
+def stop_counts(events: Iterable[Event], days: int) -> dict[tuple[str, str, str], tuple[int, int]]:
+    """Сосчитать уникальные начала и максимум отдельных Stop за скользящее окно.
+
+    Ключ группы включает машину, код и сообщение. Пересекающиеся и смежные
+    остановки объединяются перед поиском максимума в окне [начало, конец).
+    """
     groups = defaultdict(list)
-    for e in events:
-        if e.status == 'Stop' and e.code and e.message and e.end and e.end > e.start:
-            groups[e.device, e.code, e.message].append(e)
-    peaks = []
-    for group in groups.values():
-        bounds = Period(min(e.start for e in group), max(e.end for e in group))
+    for event in events:
+        if event.status != 'Stop' or not event.code or not event.message:
+            continue
+        if event.end is not None and event.end > event.start:
+            groups[event.device, event.code, event.message].append(event)
+
+    counts = {}
+    window = timedelta(days=days)
+    for key, group in groups.items():
+        starts = {event.start for event in group}
+        bounds = Period(min(starts), max(event.end for event in group))
         spans = merge_stops(group, bounds)
-        left = peak = 0
-        for right, span in enumerate(spans):
-            while span.start - spans[left].start >= timedelta(days=days):
-                left += 1
-            peak = max(peak, right - left + 1)
-        peaks.append(peak)
-    return peaks
+        first = peak = 0
+        for index, span in enumerate(spans):
+            while span.start - spans[first].start >= window:
+                first += 1
+            peak = max(peak, index - first + 1)
+        counts[key] = len(starts), peak
+    return counts
+
+
+def repeated_stops(events: Iterable[Event], days: int = 7) -> list[int]:
+    """Вернуть максимумы по типам остановок в порядке первого появления для аудита."""
+    return [peak for _, peak in stop_counts(events, days).values()]
 
 
 class Sample(NamedTuple):
@@ -91,18 +116,29 @@ class Sample(NamedTuple):
     loss: float | None
 
 
-def oil_delta(row: Sample, fleet: Sequence[Sample], band: float) -> float | None:
-    """Отклонение температуры от медианы минимум трёх рабочих аналогов."""
-    def usable(s: Sample) -> bool:
+def oil_delta(row: Sample, fleet: Sequence[Sample], band: float, *,
+              minimum_peers: int, ambient_band_c: float) -> float | None:
+    """Отклонение температуры от медианы сопоставимых работающих машин."""
+
+    def usable(sample: Sample) -> bool:
         """Проверить необходимые измерения рабочего режима."""
-        return (s.power is not None and s.power > 0 and s.rotor is not None and s.rotor > 0
-                and s.oil is not None and s.ambient is not None)
+        return (sample.power is not None and sample.power > 0
+                and sample.rotor is not None and sample.rotor > 0
+                and sample.oil is not None and sample.ambient is not None)
 
     if not usable(row):
         return None
-    peers = [s.oil for s in fleet if s.device != row.device and usable(s)
-             and abs(s.power - row.power) <= band and abs(s.ambient - row.ambient) <= 3]
-    return row.oil - median(peers) if len(peers) >= 3 else None
+
+    temperatures = []
+    for peer in fleet:
+        if peer.device == row.device or not usable(peer):
+            continue
+        if abs(peer.power - row.power) <= band and abs(peer.ambient - row.ambient) <= ambient_band_c:
+            temperatures.append(peer.oil)
+
+    if len(temperatures) < minimum_peers:
+        return None
+    return row.oil - median(temperatures)
 
 
 def series(times: Sequence[datetime]) -> list[list[datetime]]:
@@ -115,17 +151,24 @@ def series(times: Sequence[datetime]) -> list[list[datetime]]:
     return result
 
 
-def pressure_delta(samples: dict[datetime, Sample], run: list[datetime]) -> float | None:
-    """Сравнить давление с предыдущим часом при близких оборотах ротора."""
-    episode = [samples[t] for t in run]
-    if any(s.pressure is None or s.rotor is None for s in episode):
+def pressure_delta(samples: dict[datetime, Sample], run: list[datetime], *,
+                   prior_steps: int, rotor_band_rpm: float) -> float | None:
+    """Сравнить давление с предыдущими интервалами при близких оборотах ротора."""
+    episode = [samples[moment] for moment in run]
+    if not episode or any(item.pressure is None or item.rotor is None for item in episode):
         return None
-    speed = median(s.rotor for s in episode)
-    prior = [samples.get(run[0] - i * STEP) for i in range(1, 7)]
-    if any(s is None or s.pressure is None or s.rotor is None or s.rotor <= 0
-           or abs(s.rotor - speed) > 1 for s in prior):
-        return None
-    return median(s.pressure for s in episode) - median(s.pressure for s in prior)
+
+    speed = median(item.rotor for item in episode)
+    prior_pressures = []
+    for offset in range(1, prior_steps + 1):
+        sample = samples.get(run[0] - offset * STEP)
+        if sample is None or sample.pressure is None or sample.rotor is None:
+            return None
+        if sample.rotor <= 0 or abs(sample.rotor - speed) > rotor_band_rpm:
+            return None
+        prior_pressures.append(sample.pressure)
+
+    return median(item.pressure for item in episode) - median(prior_pressures)
 
 
 def bearing(origin: tuple[float, float], target: tuple[float, float]) -> float:

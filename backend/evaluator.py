@@ -3,6 +3,7 @@
 import operator
 from collections.abc import Iterable
 from datetime import timedelta
+from itertools import count
 from uuid import uuid4
 
 from knowledge.definitions import Condition, Production
@@ -60,8 +61,12 @@ def _test(
             state = 'unmatched'
         return state, {node.name}
     names = {child.name for child in node.children if child.operator == 'fact'}
-    resolved = [_resolve(inputs[c.name], False) if c.operator == 'fact'
-                else ('matched', params[c.name]) for c in node.children]
+    resolved = []
+    for operand in node.children:
+        if operand.operator == 'fact':
+            resolved.append(_resolve(inputs[operand.name], False))
+        else:
+            resolved.append(('matched', params[operand.name]))
     for outcome in ('conflict', 'insufficient'):
         if any(state == outcome for state, _ in resolved):
             return outcome, names
@@ -71,9 +76,17 @@ def _test(
 
 def evaluate_production(
     production: Production, check: Check, facts: Iterable[Fact], *, object_class: str,
-    ancestors: tuple[str, ...] = (),
+    ancestors: tuple[str, ...] = (), decision_id: str | None = None,
 ) -> Evaluation:
-    """Оценить одну проверку для объекта и точного временного окна."""
+    """Оценить правило в одном окне и привязать его выходы к решению.
+
+    Учитываются факты только запрошенного объекта и периода. Внутри
+    экспертизы идентификатор задаёт исполнитель. При отдельном вызове
+    для аудита создаётся UUID.
+
+    Raises:
+        ContractError: Не подходят класс, период, тип данных или единицы.
+    """
     program = production.program
     rule = production.rule
     if not program or production.operation != 'conditions.v1' or rule.goal != check.goal:
@@ -81,7 +94,7 @@ def evaluate_production(
     if program.owner not in (object_class, *ancestors):
         raise ContractError('Неприменимый класс объекта')
     period = check.scope.period
-    if any(t.tzinfo is None or t.utcoffset() != timedelta(0) for t in (period.start, period.end)):
+    if any(bound.utcoffset() != timedelta(0) for bound in (period.start, period.end)):
         raise ContractError('Требуются метки UTC')
     duration = period.end - period.start
     if duration <= timedelta(0) or (
@@ -101,17 +114,20 @@ def evaluate_production(
             ):
                 raise ContractError(f'Неверный тип или единица {fact.key}')
         inputs[slot.key] = rows
-    outcome, used = _test(program.condition, inputs, {p.key: p.value for p in rule.parameters})
+    parameters = {parameter.key: parameter.value for parameter in rule.parameters}
+    outcome, used = _test(program.condition, inputs, parameters)
     evidence = tuple(dict.fromkeys(
         fact.id for name in sorted(used) for fact in inputs[name]
     ))
-    decision_id = uuid4().hex
+    if decision_id is None:
+        decision_id = uuid4().hex
     outputs, findings, testimony, checks = [], [], [], []
     for action in program.actions:
         if action.outcome != outcome:
             continue
         if action.kind == 'emit':
-            outputs.append(Fact(uuid4().hex, check.scope, action.target, action.value,
+            fact_id = f'{decision_id}:{action.target}'
+            outputs.append(Fact(fact_id, check.scope, action.target, action.value,
                                 None, Quality.VALID, None, (rule.source,), decision_id))
         elif action.kind == 'finding':
             findings.append(Finding(check.scope, action.target, action.value, (decision_id,)))
@@ -129,7 +145,11 @@ def evaluate_production(
 
 
 class RuleEvaluator:
-    """Проверка применимости правила к объекту каталога."""
+    """Исполнитель одного запуска с локальной нумерацией решений."""
+
+    def __init__(self) -> None:
+        """Начать независимую последовательность ссылок для новой экспертизы."""
+        self.sequence = count()
 
     def evaluate(
         self, check: Check, rule: Rule, memory: Memory, catalog: Catalog,
@@ -139,5 +159,7 @@ class RuleEvaluator:
         if production.rule != rule:
             raise ContractError('Версия правила не совпадает с каталогом')
         classes = catalog.classes(check.scope.object_id)
-        return evaluate_production(production, check, memory.facts,
-                                   object_class=classes[0], ancestors=classes[1:])
+        return evaluate_production(
+            production, check, memory.facts, object_class=classes[0],
+            ancestors=classes[1:], decision_id=f'rule:{next(self.sequence)}',
+        )

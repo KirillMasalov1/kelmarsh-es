@@ -1,0 +1,32 @@
+# Ключи локальны для цели. Шаблоны принимают только перечисленные в README поля.
+F01:
+  observed_mwh: "{object} · {start} — выработка {value}, покрытие {usable}/{expected}"
+F02:
+  positive_kwh: "{object} — недовыработка {value}"
+  negative_kwh: "{object} — превышение со знаком {value}"
+  balance_kwh: "{object} — баланс {value}, покрытие {usable}/{expected}"
+F03:
+  rank_changes: "{object} — изменили позицию на общих окнах · {value}"
+F04:
+  unknown_ends: "{object} — события без окончания · {value}"
+F05:
+  union_seconds: "{object} — закрытые Stop {value}"
+F06:
+  group_count: "{object} — эпизоды связи на нескольких турбинах · {value}"
+F07:
+  deficit_kw: "{object} — максимальное отставание {value}"
+F08:
+  repeated_types: "{object} — типы повторяющихся остановок · {value}"
+F09:
+  comparable_hours: "{object} — длительность сопоставимых наблюдений {value}"
+F10:
+  pressure_delta: "{object} · {start} — изменение давления {value}"
+F11:
+  median_delta: "{object} · {context} — медианная разность {value}"
+F12:
+  sector_delta: "{object} · {context} — разность в секторе {value}"
+F13:
+  common: "{object} — общих интервалов · {value}"
+  difference_kwh: "{object} — разность экспорта {value}"
+F14:
+  present: "{goal} · каналов {channels}, пригодных значений {usable}/{expected}"

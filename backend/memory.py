@@ -1,0 +1,203 @@
+"""Состояния проверок и компактные основания в пределах одного запуска."""
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field, replace
+from enum import StrEnum
+
+from .catalog import Catalog
+from .domain import (
+    Check, Decision, Fact, Finding, HypothesisEvidence, Memory, Quality, Rule, Source,
+)
+from .evaluator import RuleEvaluator
+
+ROUTING = Source('Kelmarsh ES', '1', 'knowledge/goals/execution.yaml')
+
+
+class Status(StrEnum):
+    """Состояние одного вопроса, отличное от исхода отдельного правила."""
+
+    PENDING = 'pending'
+    WAITING = 'waiting'
+    RUNNING = 'running'
+    RESOLVED = 'resolved'
+    INSUFFICIENT = 'insufficient'
+    CONFLICT = 'conflict'
+    EXHAUSTED = 'exhausted'
+
+
+@dataclass(frozen=True, slots=True)
+class Task:
+    """Ключ повторного использования, включая проекцию исходных каналов."""
+
+    check: Check
+    channels: tuple[str, ...] = ()
+
+
+@dataclass(slots=True)
+class Result:
+    """Накопленные результаты и запросы уточнений одной проверки."""
+
+    available: set[str] = field(default_factory=set)
+    confirmed: set[str] = field(default_factory=set)
+    support: set[str] = field(default_factory=set)
+    against: set[str] = field(default_factory=set)
+    follow_up: dict[Check, None] = field(default_factory=dict)
+    conflict: bool = False
+    limited: bool = False
+
+
+class WorkingMemory:
+    """Хранить основания одного запуска до формирования отчёта.
+
+    Для каждого сочетания объекта, правила, исхода и контекста сохраняются
+    счётчик повторов и первый значимый пример. Контекст различает каналы
+    одного устройства. Исходные ряды остаются в кэше до завершения запроса.
+    """
+
+    def __init__(self, catalog: Catalog) -> None:
+        """Создать пустые индексы для одной экспертизы."""
+        self.catalog = catalog
+        self.states: dict[Task, Status] = {}
+        self.results: dict[Task, Result] = {}
+        self.current = Result()
+
+        self.evaluator = RuleEvaluator()
+        self.facts: dict[str, Fact] = {}
+        self.contexts: dict[str, str] = {}
+        self.decisions: list[Decision] = []
+        self.findings: list[Finding] = []
+        self.testimony: list[HypothesisEvidence] = []
+        self.outcome_counts: Counter[tuple[str, str, str, str]] = Counter()
+        self.example_outcomes: dict[str, tuple[str, str, str, str]] = {}
+
+    def retain(self, *facts: Fact) -> None:
+        """Добавить выходы операции. Пропуск нельзя засчитать как доступный результат."""
+        for fact in facts:
+            self.facts[fact.id] = fact
+            if fact.value is not None and fact.quality in (Quality.VALID, Quality.PARTIAL):
+                self.current.available.add(fact.key)
+                if fact.value is True:
+                    self.current.confirmed.add(fact.key)
+
+    def record(self, check: Check, reason: str, facts: tuple[Fact, ...] = (),
+               children: tuple[Check, ...] = (), *, limitation: bool = False) -> None:
+        """Записать переход между целями или причину остановки ветви.
+
+        children связывает родительский вопрос с подцелями. При limitation
+        причина также попадает в список ограничений итогового отчёта.
+        """
+        rule = Rule(check.goal + '.route', '1', check.goal, (), (), ROUTING)
+        decision_id = f'route:{len(self.decisions)}'
+        self.decisions.append(Decision(
+            decision_id, check, rule, 'insufficient' if limitation else 'matched',
+            tuple(fact.id for fact in facts), reason, children,
+        ))
+        self.facts.update((fact.id, fact) for fact in facts)
+        if limitation:
+            self.current.limited = True
+            self.findings.append(Finding(check.scope, 'limitation', reason, (decision_id,)))
+
+    def evaluate(self, check: Check, rules: tuple[Rule, ...], facts: tuple[Fact, ...],
+                 context: str = '') -> set[str]:
+        """Применить правила к фактам одной области в порядке зависимостей.
+
+        Каждое следующее правило получает факты, выведенные предыдущими.
+        Противоположные свидетельства сохраняются для объяснения конфликта.
+
+        Returns:
+            Идентификаторы сработавших правил для зависимых вычислений.
+            Поддержка сама по себе не подтверждает причину потерь.
+        """
+        matched_rules = set()
+        hypothesis_directions = defaultdict(set)
+        evidence_by_hypothesis = defaultdict(list)
+
+        # Производители повторных фактов понадобятся, только если другое
+        # правило сохранит пример из этого же окна.
+        pending_producers = []
+        window_memory = Memory(facts, (), (), ())
+        for rule in rules:
+            evaluation = self.evaluator.evaluate(check, rule, window_memory, self.catalog)
+            decision = evaluation.decision
+            outcome_key = (check.scope.object_id, rule.id, decision.outcome, context)
+            self.outcome_counts[outcome_key] += 1
+            first_occurrence = self.outcome_counts[outcome_key] == 1
+            if evaluation.facts:
+                self.current.confirmed.update(
+                    fact.key for fact in evaluation.facts if fact.value is True
+                )
+                self.current.available.update(fact.key for fact in evaluation.facts)
+                window_memory = Memory((*window_memory.facts, *evaluation.facts), (), (), ())
+
+            if decision.outcome == 'matched':
+                matched_rules.add(rule.id)
+            self.current.follow_up.update(dict.fromkeys(decision.follow_up))
+            self.current.conflict |= decision.outcome == 'conflict'
+
+            for statement in evaluation.testimony:
+                hypothesis_directions[statement.hypothesis].add(statement.direction)
+                if statement.direction == 'support':
+                    self.current.support.add(statement.hypothesis)
+                else:
+                    self.current.against.add(statement.hypothesis)
+                if first_occurrence:
+                    evidence_by_hypothesis[statement.hypothesis].append(statement.decision_id)
+
+            if not first_occurrence:
+                if evaluation.facts:
+                    pending_producers.append(decision)
+                continue
+            if not (evaluation.facts or evaluation.findings or evaluation.testimony
+                    or decision.outcome == 'conflict'):
+                continue
+
+            self.decisions.extend(pending_producers)
+            pending_producers.clear()
+            self.example_outcomes[decision.id] = outcome_key
+            self.decisions.append(decision)
+            self.facts.update((fact.id, fact) for fact in window_memory.facts)
+            self.testimony.extend(evaluation.testimony)
+            for finding in evaluation.findings:
+                text = f'{context}. {finding.text}' if context else finding.text
+                self.findings.append(replace(finding, text=text))
+            if decision.outcome == 'conflict' and not evaluation.findings:
+                self.findings.append(Finding(
+                    check.scope, 'limitation', 'Входы противоречат друг другу.', (decision.id,),
+                ))
+
+        for hypothesis, directions in hypothesis_directions.items():
+            if len(directions) <= 1:
+                continue
+            self.current.conflict = True
+            if evidence_by_hypothesis[hypothesis]:
+                self.findings.append(Finding(
+                    check.scope, 'limitation',
+                    f'{hypothesis}. Есть основания за и против. Однозначный вывод невозможен.',
+                    tuple(evidence_by_hypothesis[hypothesis]),
+                ))
+
+        return matched_rules
+
+    def finish(self, completed: tuple[Check, ...]) -> Memory:
+        """Собрать неизменяемую рабочую память с завершёнными проверками.
+
+        Для повторяющихся исходов дополнить причину числом окон.
+        Время примера относится к первому сохранённому интервалу.
+        """
+        decisions = []
+        for decision in self.decisions:
+            outcome_key = self.example_outcomes.get(decision.id)
+            if outcome_key and self.outcome_counts[outcome_key] > 1:
+                repetitions = self.outcome_counts[outcome_key]
+                reason = f'{decision.reason}. Окон с этим исходом — {repetitions}. Первый пример'
+                decision = replace(decision, reason=reason)
+            decisions.append(decision)
+
+        goals = {check.goal for check in completed}
+        templates = tuple(
+            (f'{plan.goal}.{slot}', template)
+            for plan in self.catalog.bundle.execution if plan.goal in goals
+            for slot, template in plan.templates
+        )
+        return Memory(tuple(self.facts.values()), tuple(decisions), tuple(self.findings),
+                      completed, tuple(self.testimony), templates, tuple(self.contexts.items()))

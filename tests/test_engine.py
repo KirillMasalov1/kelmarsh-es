@@ -1,9 +1,16 @@
-"""Сквозные проверки целей F02 и F14 на контролируемых порциях."""
+"""Сквозные проверки маршрутов и объяснений на контролируемых порциях."""
 
+import shutil
+import tempfile
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
+import yaml
+
+from backend.calculations import validate_operations
+from backend.catalog import build_catalog
 from backend.domain import (
     Analysis, Check, ContractError, Fact, Metric, Mode, Period, Quality, Request, Scope, Source,
 )
@@ -11,7 +18,8 @@ from backend.engine import infer, plan_checks
 from backend.explanation import explain
 from backend.features import STEP, Event
 from backend.postgres_facts import window_facts
-from test_catalog import catalog
+from knowledge.loader import ROOT, load_bundle
+from test_catalog import catalog, turbine
 
 START = datetime(2022, 1, 1, tzinfo=UTC)
 PERIOD = Period(START, START + 3 * STEP)
@@ -65,11 +73,13 @@ class EngineTests(unittest.TestCase):
             self.assertTrue(any('missing' in text for text in report.explanations))
 
     def test_farm(self) -> None:
-        """Один пакет на турбину даже при явном запросе обязательной F14."""
+        """Явная F14 дополняет узкую проекцию без повторного чтения каналов."""
         scope = Scope('farm/kelmarsh', PERIOD)
         checks = (Check('F02', scope), Check('F14', scope))
         memory = infer(checks, self.catalog, self.read)
-        self.assertEqual(len(self.reads), 2)
+        requested = [metric for batch in self.reads for metric in batch]
+        self.assertEqual(len(requested), len(set(requested)))
+        self.assertEqual({metric.scope.object_id for metric in requested}, {'1', '2', 'Grid_Meter', 'PMU'})
         total, = [fact for fact in memory.facts
                   if fact.scope == scope and fact.key == 'F02.balance_kwh']
         self.assertEqual(total.value, 6)
@@ -102,10 +112,13 @@ class EngineTests(unittest.TestCase):
         bundle = self.catalog.bundle
         goals = tuple(replace(goal, required=('F02',)) if goal.id == 'F14' else goal
                       for goal in bundle.goals)
-        cyclic = replace(self.catalog, bundle=replace(bundle, goals=goals))
+        plans = tuple(replace(plan, owner='Absent') if plan.goal == 'F06' else plan
+                      for plan in bundle.execution)
+        cyclic = replace(self.catalog, bundle=replace(bundle, goals=goals, execution=plans))
         checks = tuple(Check(goal, self.request.scope) for goal in ('F02', 'F06'))
         memory = infer(checks, cyclic, self.read)
-        self.assertEqual(len(self.reads), 1)
+        requested = [metric for batch in self.reads for metric in batch]
+        self.assertEqual(len(requested), len(set(requested)))
         self.assertTrue(any('Цикл' in item.text for item in memory.findings))
         self.assertTrue(any('F06' in item.text for item in memory.findings))
 
@@ -142,3 +155,150 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(any('not_loaded' in item.text for item in memory.findings))
         with self.assertRaises(ContractError):
             plan_checks(replace(self.request, goals=('F99',)), self.catalog)
+
+    def test_all_goals(self) -> None:
+        """Каждая цель принимает допустимый объект и возвращает связный отчёт."""
+        for goal in self.catalog.bundle.goals:
+            with self.subTest(goal=goal.id):
+                owner = 'farm/kelmarsh' if 'Farm' in goal.classes else '1'
+                scope = Scope(owner, PERIOD)
+                request = replace(self.request, goals=(goal.id,), scope=scope)
+                checks = plan_checks(request, self.catalog)
+                memory = infer(checks, self.catalog, self.read)
+                self.assertIn(checks[0], memory.completed)
+                report = explain(Analysis(request, (SOURCE,), memory))
+                self.assertTrue(report.metrics or report.findings)
+
+    def test_reuse_operation(self) -> None:
+        """Загрузить новый вопрос из YAML и воспроизвести ответ после удаления файлов."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'knowledge'
+            shutil.copytree(ROOT, root, ignore=shutil.ignore_patterns('__pycache__'))
+            mappings = Path('database/mappings')
+            shutil.copytree(ROOT.parent / mappings, root.parent / mappings)
+            goals = root / 'goals'
+            catalog_file = goals / 'catalog.yaml'
+            questions = yaml.safe_load(catalog_file.read_text())
+            original = next(item for item in questions if item['id'] == 'F01')
+            questions.append(dict(original, id='F99', title='Проверка новой цели'))
+            catalog_file.write_text(yaml.safe_dump(questions, allow_unicode=True))
+
+            rules_file = root / 'rules/scenarios.yaml'
+            scenarios = yaml.safe_load(rules_file.read_text())
+            rules = scenarios['rules']
+            original_rule = next(item for item in rules if item['id'] == 'ENERGY.01')
+            inputs = {name: key.replace('F01.', 'F99.')
+                      for name, key in original_rule['inputs'].items()}
+            rules.append(dict(original_rule, goal='F99', id='ENERGY.99', inputs=inputs))
+            rules_file.write_text(yaml.safe_dump(scenarios, allow_unicode=True))
+
+            with (goals / 'execution.yaml').open('a') as plans:
+                plans.write('F99: {operation: monthly_energy, owner: Turbine, '
+                            'calculations: [turbine_monthly_facts, F01.features.v1], '
+                            'inputs: [turbine_measurements.export_kwh]}\n')
+            with (goals / 'criteria.yaml').open('a') as criteria:
+                criteria.write('F99: {required: [F99.observed_mwh]}\n')
+            with (goals / 'presentation.yaml').open('a') as templates:
+                templates.write('F99: {observed_mwh: "Новый вопрос {goal} — {value}"}\n')
+
+            bundle = load_bundle(root)
+            validate_operations(bundle)
+            extended = build_catalog(bundle, (turbine('1'),))
+            request = replace(self.request, goals=('F99',))
+
+            def incomplete_export(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+                """Пропуск последнего окна должен активировать правило новой цели."""
+                return self.read(metrics)[:-1]
+
+            memory = infer(plan_checks(request, extended), extended, incomplete_export)
+
+        report = explain(Analysis(request, (SOURCE,), memory))
+        self.assertIn('Новый вопрос F99 — 0.002 MWh', report.summary)
+        self.assertIn('ENERGY.99', {decision.rule.id for decision in report.decisions})
+        self.assertIn('F99.observed_mwh', {fact.key for fact in report.metrics})
+        self.assertFalse(any(fact.key.startswith('F01.') for fact in report.metrics))
+
+    def test_invalid_operation_contracts(self) -> None:
+        """Ошибки регистрации, ключей и физических параметров выявляются до запроса."""
+        bundle = self.catalog.bundle
+        plan = next(item for item in bundle.execution if item.goal == 'F09')
+        parameters = dict(plan.parameters, minimum_peers=2.5)
+        for invalid in (
+            replace(plan, operation='typo'),
+            replace(plan, templates=(('unknown', '{value}'),)),
+            replace(plan, required_facts=('F01.observed_mwh',)),
+            replace(plan, parameters=tuple(parameters.items())),
+            replace(plan, selection_rule=None),
+        ):
+            with self.subTest(plan=invalid), self.assertRaises(ContractError):
+                validate_operations(replace(bundle, execution=(invalid,)))
+
+    def test_group_recovery(self) -> None:
+        """Одинаковое начало у двух турбин даёт один эпизод с разными окончаниями."""
+        def journal(scope: Scope) -> tuple[tuple[Event, Source], ...]:
+            if scope.object_id not in ('1', '2'):
+                return ()
+            end = START + int(scope.object_id) * STEP
+            return ((Event(scope.object_id, START, end, 'Communication', None, None), SOURCE),)
+
+        memory = infer((Check('F06', self.request.scope),), self.catalog, self.read,
+                       events=journal)
+        metrics = {fact.key: fact.value for fact in memory.facts}
+        self.assertEqual(metrics['F06.devices'], 2)
+        self.assertEqual(metrics['F06.spread'], 600)
+        self.assertEqual(metrics['F06.group_count'], 1)
+
+    def test_configurable_limit(self) -> None:
+        """Удаление ограничения из поставки меняет объяснение, сохраняя измерения."""
+        bundle = self.catalog.bundle
+        check = Check('F07', self.request.scope)
+        plans = tuple(replace(plan, limitations=()) if plan.goal == check.goal else plan
+                      for plan in bundle.execution)
+        updated = replace(self.catalog, bundle=replace(bundle, execution=plans))
+        original = infer((check,), self.catalog, self.read)
+        changed = infer((check,), updated, self.read)
+        self.assertEqual(original.facts, changed.facts)
+        self.assertTrue(any('достаточность ветра' in item.text for item in original.findings))
+        self.assertFalse(any('достаточность ветра' in item.text for item in changed.findings))
+
+    def test_stop_on_explicit_confirmation(self) -> None:
+        """Только искусственный критерий теста разрешает остановку после истинного факта."""
+        bundle = self.catalog.bundle
+        plans = tuple(
+            replace(plan, confirmations=(('H_STOP', 'F02.downtime_recorded'),))
+            if plan.goal == 'F02' else plan for plan in bundle.execution
+        )
+        modified = replace(self.catalog, bundle=replace(bundle, execution=plans))
+        checks = plan_checks(self.request, modified)
+
+        def complete(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            return tuple(replace(fact, value=0.0, quality=Quality.VALID)
+                         if fact.value is None else fact for fact in self.read(metrics))
+
+        memory = infer(checks, modified, complete)
+        self.assertTrue(any('Пропущены' in decision.reason for decision in memory.decisions))
+        self.assertNotIn('F05', {check.goal for check in memory.completed})
+        regular = infer(checks, self.catalog, complete)
+        self.assertIn('F05', {check.goal for check in regular.completed})
+        self.assertTrue(any('Причина не доказана' in item.text for item in regular.findings))
+
+    def test_saved_facts_have_producers(self) -> None:
+        """Повторный вывод одного правила может попасть в первый пример другого."""
+        def above_model(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            """Сохранить превышение и в окне с первым зарегистрированным простоем."""
+            return tuple(
+                replace(fact, value=160.0) if fact.key == 'turbine_measurements.power_kw'
+                and fact.value is not None else fact for fact in self.read(metrics)
+            )
+
+        memory = infer(plan_checks(self.request, self.catalog), self.catalog, above_model)
+        analysis = Analysis(self.request, (SOURCE,), memory)
+        report = explain(analysis)
+        producer_ids = {fact.derived_by for fact in report.metrics if fact.derived_by}
+        self.assertTrue(producer_ids)
+        self.assertLessEqual(producer_ids, {decision.id for decision in report.decisions})
+
+        missing_id = next(iter(producer_ids))
+        decisions = tuple(item for item in memory.decisions if item.id != missing_id)
+        with self.assertRaisesRegex(ContractError, 'создавшего факт'):
+            explain(replace(analysis, memory=replace(memory, decisions=decisions)))

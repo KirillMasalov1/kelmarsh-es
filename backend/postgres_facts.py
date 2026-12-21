@@ -1,4 +1,4 @@
-"""Подключение рабочего процесса, паспорта устройств и пакетное чтение фактов F02."""
+"""Подключение рабочего процесса, паспорта устройств и пакетное чтение измерений и событий."""
 
 import re
 from collections import defaultdict
@@ -22,12 +22,6 @@ from .domain import (
     ContractError, Coverage, Fact, Frame, Metric, Period, Property, Quality, Scope, Source,
     StorageError,
 )
-
-_FIELDS = (
-    'power_kw', 'potential_kw', 'lost_kwh', 'downtime_kwh',
-    'performance_kwh', 'curtailment_kwh', 'theoretical_kwh',
-)
-F02_CHANNELS = tuple(f'turbine_measurements.{name}' for name in _FIELDS)
 
 _PASSPORT_FILE = 'Kelmarsh_WT_static.csv'
 _PASSPORT_MIGRATION = '001_devices.sql'
@@ -82,12 +76,15 @@ def turbine_query(metrics: Sequence[Metric]) -> Select:
             raise ContractError('Ожидаются границы десятиминутных окон UTC')
     if start >= end:
         raise ContractError('Период должен иметь положительную длительность')
-    measurements = _measurement_table()
+    table_name = metrics[0].key.partition('.')[0]
+    if metrics[0].key not in _channels():
+        raise ContractError('Неизвестный канал')
+    measurements = _measurement_table(table_name)
     for metric in metrics:
         if metric.scope != scope or metric.step_seconds != 600:
             raise ContractError('Пакет требует общей области и шага 600 секунд')
-        if metric.key not in _channels():
-            raise ContractError(f'Неизвестное измерение турбины {metric.key}')
+        if metric.key not in _channels() or not metric.key.startswith(table_name + '.'):
+            raise ContractError(f'Несовместимое измерение {metric.key}')
     keys = dict.fromkeys(metric.key for metric in metrics)
     columns = measurements.c
     return (
@@ -145,21 +142,23 @@ def read_assets(connection: Connection) -> tuple[Frame, ...]:
 
 @cache
 def _channels() -> dict[str, tuple[str, str | None]]:
-    """Сопоставить ключ канала турбины с картой импорта и единицей из заголовка CSV."""
-    return {
-        f'turbine_measurements.{name}': (group, header_unit(header))
-        for group in ('turbine', 'turbine_equipment', 'turbine_potential')
-        for header, name in mapping(group).items()
-    }
+    """Связать каналы турбин, счётчика и PMU с картами импорта и единицами CSV."""
+    channels = {}
+    for group in ('turbine', 'turbine_equipment', 'turbine_potential', 'meter', 'pmu'):
+        table_name = group.partition('_')[0] + '_measurements'
+        for header, column_name in mapping(group).items():
+            channels[f'{table_name}.{column_name}'] = group, header_unit(header)
+    return channels
 
 
 @cache
-def _measurement_table() -> TableClause:
-    """Разрешить только столбцы из проверенных карт импорта турбины."""
+def _measurement_table(table_name: str) -> TableClause:
+    """Разрешить только столбцы из проверенных карт импорта измерений."""
     return table(
-        'turbine_measurements', column('device_id', String),
+        table_name, column('device_id', String),
         column('measured_at', DateTime(timezone=True)),
-        *(column(key.split('.')[1], Float) for key in _channels()),
+        *(column(key.split('.')[1], Float) for key in _channels()
+          if key.startswith(table_name + '.')),
     )
 
 
@@ -169,12 +168,18 @@ def _scada_archives(connection: Connection) -> dict[str, tuple[int, str]]:
     if 'scada' in cache:
         return cache['scada']
     archives = {}
+    instruments = {}
     for file_name, checksum in connection.execute(
         select(_IMPORTS.c.source_file, _IMPORTS.c.checksum)
     ):
         match = _SCADA_ARCHIVE.match(file_name)
         if match:
             archives[file_name] = int(match[1]), checksum
+        elif file_name.startswith('Kelmarsh_Grid_Meter_'):
+            instruments['meter'] = (file_name, checksum)
+        elif file_name.startswith('Kelmarsh_PMU_'):
+            instruments['pmu'] = (file_name, checksum)
+    cache['instruments'] = instruments
     cache['scada'] = archives
     return archives
 
@@ -226,8 +231,15 @@ def read_events(connection: Connection, scope: Scope) -> tuple[tuple[Event, Sour
         'device': scope.object_id, 'start': scope.period.start, 'end': scope.period.end,
     })
     events = []
+    instruments = connection.get_execution_options().get('archive_cache', {}).get('instruments', {})
     for device, start, end, status, code, message, filename, number in rows:
-        archive = archives.get(start.year)
+        # Событие может начаться до границы года исходного файла.
+        if device in ('Grid_Meter', 'PMU'):
+            group = 'meter' if device == 'Grid_Meter' else 'pmu'
+            archive = Source(*instruments[group], 'imports') if group in instruments else None
+        else:
+            match = re.search(r'_(\d{4})-01-01_', filename)
+            archive = archives.get(int(match[1])) if match else None
         if archive is None:
             raise StorageError('Неизвестная версия журнала событий')
         source = Source(archive.name, archive.version, f'{filename}#{number}')
@@ -290,7 +302,7 @@ def window_facts(
 def read_facts(connection: Connection, metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
     """Прочитать совместимые метрики одной порции, различая пропуск и незагруженное окно.
 
-    Объект должен быть турбиной из каталога. Контракт пакета проверяет
+    У всех метрик общая таблица, объект и период. Контракт пакета проверяет
     turbine_query до обращения к БД. Повтор одного ключа не удваивает факты.
     Для каждого канала возвращается факт на каждое десятиминутное окно.
 
@@ -304,6 +316,17 @@ def read_facts(connection: Connection, metrics: tuple[Metric, ...]) -> tuple[Fac
     sources = _archive_sources(
         _scada_archives(connection), _finished_imports(connection), keys, scope.object_id,
     )
+    instruments = connection.get_execution_options().get('archive_cache', {}).get('instruments', {})
+    for key in keys:
+        group, _ = _channels()[key]
+        if group in ('meter', 'pmu'):
+            sources[key] = {}
+            if group in instruments:
+                filename, checksum = instruments[group]
+                # Вспомогательные архивы охватывают несколько лет.
+                source = Source(filename, checksum, f'{key}#{scope.object_id}')
+                for year in range(scope.period.start.year, scope.period.end.year + 1):
+                    sources[key][year] = source
     return window_facts(scope, keys, rows, sources)
 
 

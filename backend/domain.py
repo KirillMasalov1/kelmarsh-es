@@ -205,6 +205,8 @@ class Memory:
     findings: tuple[Finding, ...]
     completed: tuple[Check, ...]
     testimony: tuple[HypothesisEvidence, ...] = ()
+    templates: tuple[tuple[str, str], ...] = ()
+    contexts: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
