@@ -7,7 +7,7 @@ from datetime import date, datetime
 from knowledge.definitions import Bundle, Goal, Model, Production, Schema
 
 from .domain import (
-    Check, ContractError, Frame, Mode, Property, Relation, Rule, Scope, Slot, Source,
+    Check, ContractError, Frame, Mode, Option, Property, Relation, Rule, Scope, Slot, Source,
 )
 
 _VALUE_TYPES = {
@@ -121,6 +121,26 @@ class Catalog:
         except KeyError:
             raise ContractError(f'Неизвестная цель {goal_id}') from None
 
+    def objects(self) -> tuple[Option, ...]:
+        """Перечислить парк и его устройства для выбора пользователем.
+
+        Парк идёт первым, затем устройства в порядке паспортов. Узлы моделей
+        не входят: их выбор потребует иерархии, которой нет в Option.
+        """
+        farm = self.frame(self.incoming('Farm', 'INSTANCE_OF')[0].subject)
+        devices = [self.frame(edge.subject) for edge in self.incoming(farm.id, 'PART_OF')]
+        return (Option(farm.id, _title(farm, 'name')),
+                *(Option(device.id, _title(device, 'title')) for device in devices))
+
+    def goals(self, scope: Scope) -> tuple[Option, ...]:
+        """Перечислить цели, доступные пользователю для объекта в целевом режиме.
+
+        Raises:
+            ContractError: объект отсутствует в каталоге.
+        """
+        return tuple(Option(check.goal, self.goal(check.goal).title)
+                     for check in self.checks(scope, Mode.TARGETED))
+
     def production(self, rule: Rule) -> Production:
         """Найти операцию и разрешённые выходы по ID и версии правила."""
         try:
@@ -141,6 +161,11 @@ class Catalog:
             if production.rule.goal == check.goal
             and (production.program is None or production.program.owner in chain)
         )
+
+
+def _title(frame: Frame, key: str) -> str:
+    """Взять отображаемое название из паспорта или вернуть ID фрейма."""
+    return next((str(prop.value) for prop in frame.properties if prop.key == key), frame.id)
 
 
 def _check_properties(device: Frame, chain: tuple[str, ...], schema: Schema,

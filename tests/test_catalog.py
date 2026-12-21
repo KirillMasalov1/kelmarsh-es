@@ -7,7 +7,7 @@ from functools import cache
 
 from backend.catalog import Catalog, build_catalog
 from backend.domain import (
-    Check, ContractError, Coverage, Fact, Frame, Memory, Mode, Period, Property, Quality,
+    Check, ContractError, Coverage, Fact, Frame, Memory, Mode, Option, Period, Property, Quality,
     Relation, Scope, Source,
 )
 from backend.evaluator import RuleEvaluator
@@ -193,6 +193,24 @@ class CatalogTests(unittest.TestCase):
                          ['F09', 'F14'])
         with self.assertRaises(ContractError):
             cat.checks(replace(scope, object_id='7'), Mode.TARGETED)
+
+    def test_options(self) -> None:
+        """Список объектов начинается с парка, цели соответствуют классу объекта."""
+        cat = catalog()
+        self.assertEqual(cat.objects(), (
+            Option('farm/kelmarsh', 'Kelmarsh'), Option('1', 'Устройство 1'),
+            Option('2', 'Устройство 2'), Option('Grid_Meter', 'Устройство Grid_Meter'),
+            Option('PMU', 'Устройство PMU'),
+        ))
+        window = Period(START, START + timedelta(minutes=10))
+        turbine_goals = {option.id: option.title for option in cat.goals(Scope('1', window))}
+        self.assertEqual(turbine_goals['F02'], 'Недовыработка и возможные объяснения')
+        self.assertTrue({'F11', 'F12'} <= turbine_goals.keys())
+        self.assertFalse({'F03', 'F13'} & turbine_goals.keys())
+        farm_goals = {option.id for option in cat.goals(Scope('farm/kelmarsh', window))}
+        self.assertTrue({'F03', 'F13'} <= farm_goals)
+        with self.assertRaises(ContractError):
+            cat.goals(Scope('7', window))
 
     def test_rules(self) -> None:
         """Правила фильтруются по цели и классу и сохраняют порядок поставки."""
