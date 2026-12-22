@@ -7,8 +7,10 @@
 После `make setup` запустите сервер и откройте http://127.0.0.1:8000/
 
 ```sh
-.venv/bin/uvicorn backend.main:create_app --factory --workers 1
+make run
 ```
+
+[Сквозная проверка](docs/mvp-check.md): `make test-e2e`, контрольные случаи, замеры времени и памяти, ограничения.
 
 Без базы данных можно посмотреть демонстрацию по адресу http://127.0.0.1:8000/?demo
 
