@@ -86,19 +86,35 @@ function createHitMusic() {
   };
 }
 
-function accelerate(target) {
-  const spin = target.rotor.getAnimations().find(animation => animation.animationName === 'spin');
-  target.ring.animate([{opacity: 1, r: '10px'}, {opacity: 0, r: '55px'}], {duration: 420});
-  if (!spin) return; // При сокращении движения оставляем только отметку удара.
-  cancelAnimationFrame(target.frame);
-  const start = performance.now();
-  function slowDown(now) {
-    const remaining = Math.max(0, 1 - (now - start) / 3000);
-    spin.updatePlaybackRate(1 + 16 * remaining ** 2);
-    if (remaining) target.frame = requestAnimationFrame(slowDown);
+// Один цикл для всего парка. Повторный удар продлевает ускорение той же машины.
+function createBoosts(scene, dropNotes) {
+  const active = new Map();
+  let nextDrop = 0;
+
+  function update(now) {
+    for (const [target, {spin, until}] of active) {
+      const remaining = Math.max(0, Math.min(1, (until - now) / 3000));
+      spin.updatePlaybackRate(1 + 16 * remaining ** 2);
+      if (!remaining || spin.playState === 'idle') active.delete(target);
+    }
+    if (active.size !== 6) {
+      nextDrop = 0;
+    } else if (now >= nextDrop) {
+      dropNotes(scene, nextDrop ? 5 : 24);
+      nextDrop = now + 130;
+    }
+    if (active.size) requestAnimationFrame(update);
   }
-  target.frame = requestAnimationFrame(slowDown);
+
+  return function accelerate(target) {
+    const spin = target.rotor.getAnimations().find(animation => animation.animationName === 'spin');
+    target.ring.animate([{opacity: 1, r: '10px'}, {opacity: 0, r: '55px'}], {duration: 420});
+    if (!spin) return;
+    if (!active.size) requestAnimationFrame(update);
+    active.set(target, {spin, until: performance.now() + 3000});
+  };
 }
+
 
 // Проверяем весь путь за шаг, чтобы быстрый взмах не проскочил сквозь ротор.
 function crosses(point, center, radius) {
@@ -109,7 +125,7 @@ function crosses(point, center, radius) {
   return Math.hypot(x - t * dx, y - t * dy) <= radius;
 }
 
-function checkHits(targets, tip, screenToScene, music) {
+function checkHits(targets, tip, screenToScene, music, accelerate) {
   for (const target of targets) {
     const center = screenToScene.multiply(target.hub.getScreenCTM());
     const radius = 118 * Math.hypot(center.a, center.b);
@@ -130,7 +146,8 @@ function checkHits(targets, tip, screenToScene, music) {
   }
 }
 
-export function mountWhip(scene) {
+export function mountWhip(scene, dropNotes) {
+  const accelerate = createBoosts(scene, dropNotes);
   scene.insertAdjacentHTML('beforeend', `
     <svg class="whip" viewBox="0 0 1440 620" aria-hidden="true">
       <defs>
@@ -246,7 +263,7 @@ export function mountWhip(scene) {
         const progress = Math.max(0, Math.min(1, (previousTime - releasedAt - 400) / 850));
         coil(rope, progress ** 2);
       } else if (moved) {
-        checkHits(targets, rope, inverse, music);
+        checkHits(targets, rope, inverse, music, accelerate);
       } else {
         // Без взмаха гасим боковое раскачивание при раскрытии кольца.
         for (const point of rope) {
@@ -295,7 +312,7 @@ export function mountWhip(scene) {
     if (moved && event.type === 'pointerup') {
       aim(event);
       advance(rope, goal, angle);
-      checkHits(targets, rope, layer.getScreenCTM().inverse(), music);
+      checkHits(targets, rope, layer.getScreenCTM().inverse(), music, accelerate);
     }
     pointer = null;
     releasedAt = performance.now();

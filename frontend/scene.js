@@ -38,7 +38,7 @@ const SVG = `<svg viewBox="0 0 1440 620" style="position: absolute; inset: 0; wi
 export function mountScene(selected) {
   $('cam').insertAdjacentHTML('afterbegin', SVG);
   document.querySelectorAll('[data-turbine]').forEach(enableSpin);
-  mountWhip($('sceneBox'));
+  mountWhip($('sceneBox'), dropNotes);
   addEventListener('resize', () => showCamera(selected()));
 }
 
