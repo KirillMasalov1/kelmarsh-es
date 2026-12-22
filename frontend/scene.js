@@ -1,4 +1,6 @@
 /* Пейзаж, камера и паспорт турбины. Только вид: на запрос и расчёт не влияет. */
+import { mountWhip } from './whip.js';
+
 const $ = (id) => document.getElementById(id);
 
 // Паспортные значения из Kelmarsh_WT_static.csv: API их не отдаёт.
@@ -36,6 +38,7 @@ const SVG = `<svg viewBox="0 0 1440 620" style="position: absolute; inset: 0; wi
 export function mountScene(selected) {
   $('cam').insertAdjacentHTML('afterbegin', SVG);
   document.querySelectorAll('[data-turbine]').forEach(enableSpin);
+  mountWhip($('sceneBox'));
   addEventListener('resize', () => showCamera(selected()));
 }
 

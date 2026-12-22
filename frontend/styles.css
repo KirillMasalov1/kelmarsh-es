@@ -72,3 +72,14 @@ summary.link{display:inline-block;line-height:44px}
 }
 .banknote::before { left:4px }
 .banknote::after { right:4px }
+
+.whip { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
+.whip-control {
+  fill:none; stroke-linecap:round; stroke-linejoin:round;
+  pointer-events:visiblePainted; cursor:grab; touch-action:none; user-select:none;
+}
+.whip-control { filter:drop-shadow(1px 3px 2px #160c094d) }
+.whip-control.dragging { cursor:grabbing }
+.whip-control:hover .grip, .whip-control.dragging .grip {
+  filter:drop-shadow(0 0 5px #ffd9a3);
+}
