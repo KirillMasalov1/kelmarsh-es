@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kelmarsh ES</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Golos+Text:wght@400;500;700&family=IBM+Plex+Mono:wght@400&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="k" id="app">
+<header style="background:linear-gradient(180deg,var(--sky) 0,var(--sky2) 40%,var(--sky3) 68%,var(--ground) 100%)">
+  <div class="in" style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;padding-top:28px">
+    <div><h1 style="font-size:76px">Kelmarsh</h1><div style="font-size:18px">Шесть турбин Senvion MM92, графство Нортгемптоншир</div></div>
+    <div style="display:flex;gap:20px;align-items:center"><button type="button" class="link" id="farm">Весь парк</button><button type="button" class="link" id="theme"></button></div>
+  </div>
+  <div style="overflow-x:auto;overflow-y:hidden">
+    <div class="sceneBox summer" id="sceneBox" style="overflow:hidden;position:relative;min-width:760px;max-width:1440px;margin:-40px auto 0;aspect-ratio:1440/620">
+      <div class="cam" id="cam"><button type="button" class="tag" data-tag="1" style="left:26.74%;top:88.39%">KWF1</button><button type="button" class="tag" data-tag="2" style="left:11.81%;top:78.06%">KWF2</button><button type="button" class="tag" data-tag="3" style="left:42.36%;top:74.19%">KWF3</button><button type="button" class="tag" data-tag="4" style="left:55.90%;top:92.26%">KWF4</button><button type="button" class="tag" data-tag="5" style="left:67.01%;top:78.39%">KWF5</button><button type="button" class="tag" data-tag="6" style="left:87.15%;top:87.74%">KWF6</button></div>
+    </div>
+  </div>
+  <div class="in rise" id="passport" style="padding-bottom:20px" hidden>
+    <div style="display:flex;flex-wrap:wrap;gap:10px 36px;align-items:flex-end;padding-top:14px;border-top:1px solid var(--rule)">
+      <h2 style="font-size:40px" id="pName"></h2>
+      <div><div style="color:var(--mute);font-size:14px">Мощность</div><strong style="font-size:28px">2050 кВт</strong></div><div><div style="color:var(--mute);font-size:14px">Высота ступицы</div><strong style="font-size:28px" id="pHub"></strong></div><div><div style="color:var(--mute);font-size:14px">Ротор</div><strong style="font-size:28px">92 м</strong></div><div><div style="color:var(--mute);font-size:14px">Над уровнем моря</div><strong style="font-size:28px" id="pAlt"></strong></div><div><div style="color:var(--mute);font-size:14px">В работе с</div><strong style="font-size:28px">15.04.2016</strong></div>
+      <button type="button" class="link" id="back">Вернуться к парку</button>
+    </div>
+  </div>
+  <div class="in" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding-bottom:16px;font-size:15px">
+    <label for="day">Пейзаж по дням 2022 года</label>
+    <input id="day" type="range" min="0" max="364" value="190" style="flex:1 1 260px;min-height:44px;accent-color:var(--gold)">
+    <strong style="font-size:24px;min-width:130px" id="dayLabel"></strong>
+    <span style="color:var(--mute);font-size:14px">только вид, на расчёт не влияет</span>
+  </div>
+</header>
+<div style="border-bottom:1px solid var(--rule)">
+  <form class="in" id="form" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 10px;padding-top:22px;padding-bottom:22px;font-size:16px">
+    <label for="goal">Вопрос:</label><select id="goal" class="f"></select>
+    <label for="object">объект</label><select id="object" class="f"></select>
+    <label for="start">с</label><input id="start" class="f" type="date" value="2022-01-01" required>
+    <label for="end">до</label><input id="end" class="f" type="date" value="2023-01-01" required>
+    <button type="submit" class="go" id="run">Рассчитать</button>
+    <span id="formError" role="alert" style="width:100%" hidden></span>
+  </form>
+</div>
+<main class="in" id="result" aria-live="polite" style="padding-top:36px;padding-bottom:56px"></main>
+</div>
+<script type="module" src="state.js"></script>
+</body>
+</html>

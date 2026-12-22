@@ -275,3 +275,24 @@ class OptionsApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await client.get(url)).json()['status'], 'running')
         await asyncio.wait_for(queue.pending.join(), 20)
         self.assertEqual((await client.get(url)).json()['status'], 'completed')
+
+
+class FrontendTests(unittest.IsolatedAsyncioTestCase):
+    """Раздача интерфейса не перекрывает API и документацию."""
+
+    async def test_static(self) -> None:
+        """Страница и модули открываются, /v1 и /docs отвечают как раньше."""
+        app = create_app(AnalysisQueue(synthetic_report), CatalogCache(synthetic_catalog))
+        await self.enterAsyncContext(app.router.lifespan_context(app))
+        client = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=app), base_url='http://test',
+        ))
+        page = await client.get('/')
+        self.assertIn('text/html', page.headers['content-type'])
+        for name in ('styles.css', 'state.js', 'views.js', 'scene.js', 'client.js', 'demo.js'):
+            response = await client.get('/' + name)
+            self.assertEqual(response.status_code, 200, name)
+        self.assertIn('javascript', response.headers['content-type'])
+        self.assertEqual((await client.get('/v1/objects')).headers['content-type'],
+                         'application/json')
+        self.assertEqual((await client.get('/docs')).status_code, 200)

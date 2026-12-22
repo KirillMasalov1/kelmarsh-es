@@ -17,6 +17,7 @@ POST /v1/analyses с уникальным UUID, объектом «1», окно
 | Модуль | Вход → выход и ответственность | Готовность |
 |---|---|---|
 | [main](main.py) | create_app → FastAPI. lifespan проверяет Bundle и управляет очередью | Работает |
+| [main](main.py) | Раздаёт интерфейс из frontend/ на «/», маршруты /v1 и /docs имеют приоритет | Работает |
 | [api](api.py) | submit и retrieve возвращают TaskStatus или Problem, objects — Asset[], goals — Option[] | Работает |
 | [tasks](tasks.py) | AnalysisQueue хранит статусы, process_request передаёт Request в run_analysis, CatalogCache даёт каталог процессу HTTP. Недоступная БД даёт Problem unavailable | Пул, таймер, ресурсы и каталог работают |
 | [domain](domain.py) | Неизменяемые сообщения между модулями | Типы определены |
