@@ -196,7 +196,10 @@ class _Search:
             if result.follow_up and self.wait_for(task, tuple(result.follow_up), self.priorities[task]):
                 return None
 
-        required = set(plan.required_facts)
+        # Без каналов проверка по проекции смотрит только журнал: факты каналов
+        # не появятся, а его неполноту уже отразила сама операция.
+        journal_only = plan.projection == 'channels' and not task.channels
+        required = set() if journal_only else set(plan.required_facts)
         sufficient = required <= result.available
 
         confirmed = any(
