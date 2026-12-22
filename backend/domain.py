@@ -248,6 +248,19 @@ class Option:
 
 
 @dataclass(frozen=True, slots=True)
+class Asset:
+    """Объект для выбора пользователем и его место в составе парка.
+
+    parent равен None только у парка. class_id — ближайший класс из базы знаний.
+    """
+
+    id: str
+    title: str
+    parent: str | None
+    class_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class Problem:
     """Публичная ошибка без внутренних запросов и секретов."""
 

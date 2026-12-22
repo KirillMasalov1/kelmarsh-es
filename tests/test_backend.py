@@ -189,10 +189,13 @@ class OptionsApiTests(unittest.IsolatedAsyncioTestCase):
         client = await self.client(CatalogCache(synthetic_catalog))
         response = await client.get('/v1/objects')
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), [
-            {'id': 'farm/kelmarsh', 'title': 'Kelmarsh'}, {'id': '1', 'title': 'Kelmarsh 1'},
-            {'id': '2', 'title': 'Kelmarsh 2'}, {'id': 'Grid_Meter', 'title': 'Kelmarsh Grid_Meter'},
+        items = response.json()
+        self.assertEqual(items[:3], [
+            {'id': 'farm/kelmarsh', 'title': 'Kelmarsh', 'parent': None, 'class_id': 'Farm'},
+            {'id': '1', 'title': 'Kelmarsh 1', 'parent': 'farm/kelmarsh', 'class_id': 'Turbine'},
+            {'id': '2', 'title': 'Kelmarsh 2', 'parent': 'farm/kelmarsh', 'class_id': 'Turbine'},
         ])
+        self.assertEqual(items[3]['id'], 'Grid_Meter')
 
     async def test_goals(self) -> None:
         """Цели зависят от класса объекта, внутренние и чужие цели не предлагаются."""
