@@ -1,4 +1,5 @@
 /* Отрисовка отчёта и состояний экрана. Тексты из API вставляются только как текст. */
+import { STATUS, KIND, QUALITY, LABEL, UNIT, CHANNEL } from './labels.js';
 
 export function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -9,29 +10,10 @@ export function el(tag, props = {}, ...children) {
   node.append(...children.filter((c) => c !== null && c !== undefined && c !== false));
   return node;
 }
-const STATUS = { resolved: 'ответ получен', insufficient: 'данных недостаточно', conflict: 'основания противоречат', exhausted: 'причина не доказана' };
-const KIND = { observation: 'наблюдение', hypothesis: 'гипотеза', recommendation: 'рекомендация', limitation: 'ограничение' };
-const QUALITY = { valid: 'пригодно', partial: 'частично', missing: 'пропуск', not_loaded: 'не загружено', suspect: 'сомнительно' };
-const LABEL = {
-  'F01.capacity_factor': 'КИУМ', 'F01.expected': 'Ожидалось интервалов', 'F01.observed_mwh': 'Выработка', 'F01.present': 'Интервалов с данными',
-  'F02.positive_kwh': 'Недовыработка', 'F02.negative_kwh': 'Превышение', 'F02.balance_kwh': 'Баланс',
-  'F02.largest_signed_residual_kwh': 'Наибольшее расхождение составляющих',
-  'F03.common': 'Общих окон', 'F03.common_rank': 'Место на общих окнах', 'F03.loss_rank': 'Место по потерям',
-  'F03.rank_changes': 'Изменили позицию', 'F03.shared_leaders': 'Общих лидеров',
-  'F04.first': 'Первое событие', 'F04.last': 'Последнее событие', 'F04.records': 'Записей журнала', 'F04.unknown_ends': 'Событий без окончания',
-  'F05.intervals': 'Отрезков остановки', 'F05.union_seconds': 'Время остановок',
-  'F06.group_count': 'Групповых эпизодов связи', 'F07.deficit_kw': 'Максимальное отставание', 'F07.intervals': 'Интервалов с отставанием',
-  'F08.closed_starts': 'Закрытых остановок', 'F08.peak_stops': 'Максимум остановок в окне', 'F08.repeated_types': 'Повторяющихся типов',
-  'F09.comparable_hours': 'Сопоставимые наблюдения',
-  'F11.count': 'Наблюдений в диапазоне', 'F11.days': 'Дней в диапазоне', 'F11.median_delta': 'Медианная разность',
-  'F12.control_delta': 'Разность в контроле', 'F12.sector_delta': 'Разность в секторе',
-  'F13.common': 'Общих интервалов', 'F13.difference_kwh': 'Разность экспорта', 'F13.farm_kwh': 'Экспорт турбин', 'F13.meter_kwh': 'Экспорт по счётчику',
-  'F14.expected': 'Ожидалось значений', 'F14.journal_records': 'Записей в проверке данных', 'F14.longest_gap': 'Самый длинный разрыв', 'F14.present': 'Значений с данными',
-};
-const UNIT = { kWh: 'кВт·ч', kW: 'кВт', MWh: 'МВт·ч', count: '', s: 'с', h: 'ч', UTC: 'UTC' };
 const number = (v) => (typeof v === 'number' ? v.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) : String(v));
 function measure(fact) {                           // пропуск не равен нулю
   if (fact.value === null) return ['—', ''];
+  if (typeof fact.value === 'boolean') return [fact.value ? 'да' : 'нет', ''];
   if (fact.unit === 'UTC') return [String(fact.value).slice(0, 16).replace('T', ' '), 'UTC'];
   if (fact.unit === 'kWh' && Math.abs(fact.value) >= 10000) return [number(fact.value / 1000), 'МВт·ч'];
   return [number(fact.value), UNIT[fact.unit] ?? fact.unit ?? ''];
@@ -46,29 +28,61 @@ function title(assets, id) {
 }
 const when = (p) => `${p.start.slice(0, 10)} — ${p.end.slice(0, 10)}, UTC`;
 
+const label = (key) => LABEL[key] || CHANNEL[key] || key;
+
+/* Убрать из текста API служебные обозначения. Полный текст остаётся в технических подробностях. */
+function plain(text) {
+  return text
+    .replace(/\b[a-z]+_measurements\.[a-z0-9_]+|\bF\d\d\.[a-z_]+/g, label)
+    .replace(/ \((?:[a-z_]+(?:, )?)+\)/g, '')
+    .replace(/\b(?:F\d\d\. |H_[A-Z]+\.? ?)/g, '')
+    .replace(/\b(missing|not_loaded|suspect|partial)\b/g, (word) => QUALITY[word])
+    .replace(/\b(resolved|insufficient|conflict|exhausted)\b/g, (word) => STATUS[word])
+    .replace('PART_OF', 'составу оборудования');
+}
+
 /* Основания строятся при первом раскрытии: в отчёте за год их слишком много для одной отрисовки. */
-function lazyEvidence(finding, text, index) {
-  const body = el('div', { class: 'mono' });
-  const details = el('details', {}, el('summary', { class: 'link' }, 'Основания'), body);
-  details.addEventListener('toggle', () => {
-    if (details.open && !body.childElementCount) {
-      body.append(el('p', {}, text || ''), ...finding.decision_ids.map((id) => evidence(id, index)).filter(Boolean));
-    }
+function lazy(summary, className, build) {
+  const body = el('div', { class: className });
+  const details = el('details', {}, el('summary', { class: 'link' }, summary), body);
+  details.addEventListener('toggle', (event) => {
+    if (event.target === details && details.open && !body.childElementCount) body.append(...build().filter(Boolean));
   });
   return details;
 }
 
-/* Основания: решение → факты → (derived_by) → решение, до исходных измерений. */
-function evidence(decisionId, index, seen = new Set()) {
+/* Решение → факты → (derived_by) → решение, до исходных измерений. Каждое решение один раз. */
+function evidence(decisionId, index, technical, seen = new Set()) {
   const d = index.decisions.get(decisionId);
   if (!d || seen.has(decisionId)) return null;
   seen.add(decisionId);
-  return el('div', {}, el('div', {}, `${d.rule.id} v${d.rule.version} · ${d.reason}`),
-    ...d.evidence.map((id) => index.facts.get(id)).filter(Boolean).map((f) => el('div', { style: 'padding-left:14px' },
-      el('div', {}, `${f.key} = ${measure(f).join(' ')} · ${QUALITY[f.quality] || f.quality}`),
-      el('div', { style: 'color:var(--mute)' }, [f.coverage && `покрытие ${f.coverage.usable}/${f.coverage.expected}`,
+  const facts = d.evidence.map((id) => index.facts.get(id)).filter(Boolean);
+  return el('div', {}, el('div', {}, technical ? `${d.rule.id} v${d.rule.version} · ${d.reason}` : plain(d.reason)),
+    ...facts.map((f) => el('div', { style: 'padding-left:14px' },
+      el('div', {}, technical
+        ? `${f.key} = ${measure(f).join(' ')} · ${f.quality}`
+        : `${label(f.key)}: ${measure(f).join(' ')}${f.quality === 'valid' ? '' : ' · ' + QUALITY[f.quality]}`),
+      technical && el('div', { style: 'color:var(--mute)' }, [f.coverage && `покрытие ${f.coverage.usable}/${f.coverage.expected}`,
         ...f.sources.map((s) => `${s.name} ${s.version}, ${s.locator}`)].filter(Boolean).join(' · ')),
-      f.derived_by ? evidence(f.derived_by, index, seen) : null)));
+      f.derived_by ? evidence(f.derived_by, index, technical, seen) : null)));
+}
+
+/* Файлы исходных данных, на которые опираются решения заключения. */
+function dataFiles(finding, index) {
+  const files = new Set();
+  for (const id of finding.decision_ids) {
+    for (const factId of index.decisions.get(id)?.evidence || []) {
+      for (const s of index.facts.get(factId)?.sources || []) if (/\.(zip|csv)$/i.test(s.name)) files.add(s.name);
+    }
+  }
+  return files.size ? el('p', { style: 'color:var(--mute)' }, 'Источник данных: ' + [...files].join(', ')) : null;
+}
+
+/* Сначала понятные основания, ниже — коды правил, ключи, версии и пути для проверки. */
+function grounds(finding, text, index) {
+  const tree = (technical) => { const seen = new Set(); return finding.decision_ids.map((id) => evidence(id, index, technical, seen)); };
+  return lazy('Основания', 'grounds', () => [...tree(false), dataFiles(finding, index),
+    lazy('Технические подробности', 'mono', () => [el('p', {}, text || ''), ...tree(true)])]);
 }
 
 /* Итоги выбранного объекта полосами от общего нуля; части парка отдельной таблицей, без сложения. */
@@ -124,8 +138,8 @@ function reportView(report, state, { demo, more }) {
       list.length ? null : el('p', { class: 'line' }, 'Проверки завершены без заключений. Это не подтверждает исправность.'),
       ...list.slice(0, state.limit).map(({ finding, text }) => el('article', { class: 'finding' },
         el('div', { class: 'who' }, el('div', {}, name(finding.scope.object_id)), el('div', {}, KIND[finding.kind] || finding.kind)),
-        el('div', { class: 'body' }, el('p', { style: 'font-size:18px' }, finding.text),
-          lazyEvidence(finding, text, index)))),
+        el('div', { class: 'body' }, el('p', { style: 'font-size:18px' }, plain(finding.text)),
+          grounds(finding, text, index)))),
       list.length > state.limit ? el('button', { type: 'button', class: 'link', onclick: more }, `Показать ещё (${list.length - state.limit})`) : null,
       el('details', {}, el('summary', { class: 'link' }, 'Сводка расчёта и версии знаний'),
         el('p', { class: 'mono pre' }, report.summary + '\n\n' + report.versions.map((v) => `${v.name} ${v.version} · ${v.locator}`).join('\n')))))];
