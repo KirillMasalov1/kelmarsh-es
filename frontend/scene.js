@@ -35,5 +35,97 @@ const SVG = `<svg viewBox="0 0 1440 620" style="position: absolute; inset: 0; wi
 /* Вставить пейзаж под подписи турбин и перерисовывать камеру при смене размера окна. */
 export function mountScene(selected) {
   $('cam').insertAdjacentHTML('afterbegin', SVG);
+  document.querySelectorAll('[data-turbine]').forEach(enableSpin);
   addEventListener('resize', () => showCamera(selected()));
+}
+
+// Чем больше суммарный угол поворота, тем больше купюр пролетает над парком.
+function dropNotes(scene, count) {
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const room = (reduced ? 3 : 72) - scene.querySelectorAll('.banknote').length;
+  const height = scene.clientHeight;
+  for (let index = 0; index < Math.min(count, room); index++) {
+    const note = document.createElement('span');
+    note.className = 'banknote';
+    note.setAttribute('aria-hidden', 'true');
+    note.textContent = '£';
+    note.style.left = (3 + Math.random() * 94) + '%';
+    note.style.top = reduced ? '15%' : '-34px';
+    scene.append(note);
+
+    const drift = Math.random() * 110 - 55;
+    const tilt = Math.random() * 70 - 35;
+    const frames = reduced ? [{opacity: 1}, {opacity: 0}] :
+      [0, .25, .5, .75, 1].map(progress => {
+        const sway = Math.sin(progress * Math.PI * 2);
+        const horizontal = drift * (progress + sway);
+        const vertical = (height + 80) * progress;
+        const angle = tilt + sway * 32;
+        return {
+          transform: 'translate(' + horizontal + 'px,' + vertical + 'px) rotate(' +
+            angle + 'deg) rotateX(' + (progress * 360) + 'deg)',
+          opacity: progress === 1 ? 0 : 1,
+        };
+      });
+    const fall = note.animate(frames, {
+      duration: reduced ? 500 : 1700 + Math.random() * 1200,
+      delay: Math.random() * 180,
+    });
+    fall.onfinish = fall.oncancel = () => note.remove();
+  }
+}
+
+function enableSpin(turbine) {
+  const rotor = turbine.querySelector('.rotor');
+  const hub = turbine.querySelector('.boost').parentElement;
+  // Прозрачный диск позволяет захватить и промежуток между лопастями.
+  hub.insertAdjacentHTML('beforeend', '<circle r="120" fill="transparent"/>');
+  let drag = null;
+  let rotation = 0;
+
+  turbine.addEventListener('pointerdown', event => {
+    if (drag || !event.isPrimary || event.button !== 0) return;
+    turbine.setPointerCapture(event.pointerId);
+    turbine.classList.add('held');
+    drag = {id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, travel: null};
+  });
+
+  turbine.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+    drag.moved = true;
+    const center = hub.getScreenCTM();
+    const x = drag.x - center.e, y = drag.y - center.f;
+    const nextX = x + dx, nextY = y + dy;
+    // У ступицы направление радиуса нестабильно, поэтому используем смещение.
+    const delta = Math.min(Math.hypot(x, y), Math.hypot(nextX, nextY)) < 10
+      ? (Math.abs(dx) >= Math.abs(dy) ? dx : dy) / 45
+      : Math.atan2(x * nextY - y * nextX, x * nextX + y * nextY);
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (!delta) return;
+    rotation = (rotation + delta) % (2 * Math.PI);
+    rotor.style.rotate = rotation + 'rad';
+    if (drag.travel === null) {
+      dropNotes($('sceneBox'), 10);
+      drag.travel = 0;
+    }
+    drag.travel += Math.abs(delta);
+    if (drag.travel >= .22) {
+      dropNotes($('sceneBox'), Math.floor(drag.travel / .22));
+      drag.travel %= .22;
+    }
+  });
+
+  function release(event) {
+    if (drag?.id !== event.pointerId) return;
+    const select = !drag.moved && event.type === 'pointerup';
+    drag = null;
+    turbine.classList.remove('held');
+    if (select) document.querySelector('[data-tag="' + turbine.dataset.turbine + '"]').click();
+  }
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    turbine.addEventListener(type, release);
+  }
 }

@@ -52,3 +52,23 @@ summary.link{display:inline-block;line-height:44px}
 .go:disabled{opacity:.5;cursor:default}:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 [hidden]{display:none!important}
 @media (max-width:700px){h1{font-size:52px!important}.head{font-size:36px}.ledger strong{width:100%}.sceneBox{margin-top:0!important}[data-tag]{margin-top:-26px}}
+
+/* Захват ротора и декоративные купюры поверх пейзажа. */
+.cam svg { pointer-events:none }
+.cam [data-turbine] { pointer-events:visiblePainted; cursor:grab; touch-action:none; user-select:none }
+.cam [data-turbine].held { cursor:grabbing }
+.cam .held .rotor, .gust .cam .held .boost { animation-play-state:paused }
+.banknote {
+  position:absolute; pointer-events:none; user-select:none;
+  width:44px; height:23px; border:2px solid #197854; border-radius:3px;
+  background:radial-gradient(circle,#d5f7ad 32%,transparent 34%),
+    repeating-linear-gradient(45deg,#69cd92 0 2px,#83dfa4 2px 4px);
+  box-shadow:inset 0 0 0 2px #c5f3b2,0 2px 5px #062d263d;
+  color:#146444; text-align:center; font:bold 17px/20px Georgia,serif;
+}
+.banknote::before,.banknote::after {
+  content:""; position:absolute; top:7px; width:5px; height:5px;
+  border-radius:50%; background:#197854;
+}
+.banknote::before { left:4px }
+.banknote::after { right:4px }
