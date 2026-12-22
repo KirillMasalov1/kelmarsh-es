@@ -122,6 +122,25 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(any('Цикл' in item.text for item in memory.findings))
         self.assertTrue(any('F06' in item.text for item in memory.findings))
 
+    def test_outcomes(self) -> None:
+        """Итог есть на каждый вопрос в порядке запроса, нехватка данных видна без текста."""
+        farm = Scope('farm/kelmarsh', PERIOD)
+        complete = Scope('1', Period(START, START + 2 * STEP))
+        checks = (Check('F14', complete), Check('F02', farm))
+        report = explain(Analysis(self.request, (SOURCE,),
+                                  infer(checks, self.catalog, self.read)))
+        self.assertEqual(tuple(outcome.check for outcome in report.outcomes), checks)
+        self.assertEqual(report.outcomes[0].status, 'resolved')
+        gap = infer((Check('F14', self.request.scope),), self.catalog, self.read)
+        self.assertEqual(gap.outcomes[0].status, 'insufficient')
+
+        def absent(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            return tuple(replace(fact, value=None, quality=Quality.NOT_LOADED, sources=())
+                         for fact in self.read(metrics))
+
+        memory = infer((Check('F02', self.request.scope),), self.catalog, absent)
+        self.assertEqual([outcome.status for outcome in memory.outcomes], ['insufficient'])
+
     def test_limit(self) -> None:
         """Повтор не исчерпывает лимит, новая проверка сверх лимита отклоняется."""
         quality = Check('F14', self.request.scope)

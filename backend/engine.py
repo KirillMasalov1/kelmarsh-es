@@ -1,6 +1,7 @@
 """Очередь обязательных зависимостей и альтернатив из проверенной поставки знаний."""
 
 from collections import defaultdict
+from dataclasses import replace
 from functools import partial
 from heapq import heappop, heappush
 from itertools import count
@@ -9,13 +10,17 @@ from sqlalchemy.engine import Engine
 
 from .calculations import AGGREGATIONS, Calculation, EventReader, FactReader, Snapshot
 from .catalog import Catalog
-from .domain import Analysis, Check, ContractError, Memory, Mode, Report, Request, Scope
+from .domain import (
+    Analysis, Check, ContractError, Memory, Mode, Outcome, Report, Request, Scope,
+)
 from .explanation import explain
 from .memory import Result, Status, Task, WorkingMemory
 from .postgres_facts import read_events, read_facts, read_snapshot
 
 
-FINISHED = {Status.RESOLVED, Status.INSUFFICIENT, Status.CONFLICT, Status.EXHAUSTED}
+# Итог вопроса по нескольким исполнителям — худший из них, в этом порядке.
+SEVERITY = (Status.CONFLICT, Status.INSUFFICIENT, Status.EXHAUSTED, Status.RESOLVED)
+FINISHED = set(SEVERITY)
 
 
 def plan_checks(request: Request, catalog: Catalog) -> tuple[Check, ...]:
@@ -262,7 +267,13 @@ class _Search:
                 children = tuple(task.check for task in tasks)
                 AGGREGATIONS[plan.aggregate](self.memory, root, children, plan.sum_slots)
         completed.update(dict.fromkeys(roots))
-        return self.memory.finish(tuple(completed))
+        outcomes = tuple(self.outcome(root, tasks) for root, tasks in routes.items())
+        return replace(self.memory.finish(tuple(completed)), outcomes=outcomes)
+
+    def outcome(self, root: Check, tasks: tuple[Task, ...]) -> Outcome:
+        """Свести состояния исполнителей вопроса. Без маршрута данных недостаточно."""
+        states = {self.memory.states[task] for task in tasks} or {Status.INSUFFICIENT}
+        return Outcome(root, next(status.value for status in SEVERITY if status in states))
 
 
 def infer(

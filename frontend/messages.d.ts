@@ -52,6 +52,11 @@ export interface Option {
   readonly title: string;
 }
 
+export interface Outcome {
+  readonly check: Check;
+  readonly status: "resolved" | "insufficient" | "conflict" | "exhausted";
+}
+
 export interface Period {
   readonly start: string;
   readonly end: string;
@@ -77,6 +82,7 @@ export interface Report {
   readonly decisions: ReadonlyArray<Decision>;
   readonly summary: string;
   readonly explanations: ReadonlyArray<string>;
+  readonly outcomes: ReadonlyArray<Outcome>;
 }
 
 export interface Request {
