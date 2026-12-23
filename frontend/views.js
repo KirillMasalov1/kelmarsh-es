@@ -228,7 +228,7 @@ const REVIEW_STATUS = {
   refuted: 'Уставка исключена', against: 'Есть доводы против',
   insufficient: 'Не хватает данных', unchecked: 'Сравнение исключено',
 };
-const REVIEW_UNITS = { interval: 'меток', episode: 'эпизодов', comparison: 'сравнений' };
+const REVIEW_UNITS = { interval: 'меток', episode: 'эпизодов', comparison: 'сравнений', period: 'объектов за период' };
 
 /* Группы и статусы определяет сервер. У каждой машины свой набор примеров. */
 function verificationPanel(outcome, index, name, links) {
@@ -249,14 +249,14 @@ function verificationPanel(outcome, index, name, links) {
     const summary = el('span', { class: 'review-title' }, el('strong', {}, 'Версия · ' + first.statement),
       el('span', { class: 'review-counts' }, ...order.map(status =>
         el('span', { class: 'review-count', 'data-status': status },
-          REVIEW_STATUS[status] + ' · ' + number(totals.get(status))))));
+          REVIEW_STATUS[status] + (first.unit === 'period' ? '' : ' · ' + number(totals.get(status)))))));
     return lazy(summary, 'review-body', () => [
       ...order.flatMap(status => items.filter(item => item.status === status).map(item =>
         el('div', { class: 'review-row' },
-          el('b', {}, REVIEW_STATUS[status] + ' · ' + REVIEW_UNITS[item.unit] + ' ' + number(item.count)),
-          el('p', {}, item.reason),
+          el('b', {}, REVIEW_STATUS[status] + (item.unit === 'period' ? '' : ' · ' + REVIEW_UNITS[item.unit] + ' ' + number(item.count))),
+          el('p', {}, named(item.reason)),
           el('p', { class: 'meaning' }, (item.count > 1 ? 'Первый пример · ' : '') + interval(item.example.period)),
-          el('p', {}, item.measurements),
+          item.measurements && el('p', {}, named(item.measurements)),
           lazy('Данные проверки', 'grounds', () => [evidence(item.decision_id, index, true)])))),
       ...[...new Set(items.map(item => item.next_step))].map(action =>
         el('p', { class: 'advice' }, ...links(action))),
@@ -265,7 +265,9 @@ function verificationPanel(outcome, index, name, links) {
   return el('section', { class: 'verification' }, el('h4', {}, 'Проверка гипотез'),
     el('p', { class: 'meaning' }, outcome.verifications[0].unit === 'interval'
       ? 'Числа показывают количество десятиминутных меток. Одну метку проверяем по разным версиям. Складывать их между версиями нельзя.'
-      : 'Единица проверки — ' + (outcome.verifications[0].unit === 'episode' ? 'эпизод нагрева.' : 'пара машин в одном диапазоне ветра.')),
+      : 'Проверено по версиям · ' + [...new Set(outcome.verifications.map(item =>
+        ({ period: 'объекты за период', comparison: 'пары машин по диапазонам ветра',
+           episode: 'эпизоды нагрева' })[item.unit]))].join(', ')),
     ...Array.from(devices, ([device, groups]) => {
       const render = () => Array.from(groups.values(), review);
       return devices.size === 1 ? el('div', {}, ...render()) : lazy(name(device), 'device-reviews', render);
@@ -295,7 +297,7 @@ function questionResult(outcome, heading, report, index, name, links) {
     verificationPanel(outcome, index, name, links),
     outcome.verdict?.length ? el('section', { class: 'verdict' },
       el('h4', {}, 'Окончательный вердикт'),
-      el('strong', {}, outcome.verdict[0]),
+      el('strong', {}, named(outcome.verdict[0])),
       ...outcome.verdict.slice(1).map(text => el('p', {}, ...links(text)))) : null,
     ...advices(related, index).map(({ text, devices }) => {
       const others = [...devices].filter((device) => device !== report.request.scope.object_id).map(name);

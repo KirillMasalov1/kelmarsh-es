@@ -1,4 +1,7 @@
 - id: F01
+  alternatives:
+    - {hypothesis: H_OUTPUT_WIND, priority: 1}
+    - {hypothesis: H_OUTPUT_IDLE, priority: 2}
   title: Выработка и её изменение
   classes: [Farm, Turbine]
   entry: both
@@ -18,6 +21,10 @@
     - {hypothesis: H_PERFORMANCE, priority: 30}
     - {hypothesis: H_WIND, priority: 40}
 - id: F03
+  alternatives:
+    - {hypothesis: H_RANK, priority: 1}
+    - {hypothesis: H_LEADER, priority: 2}
+    - {hypothesis: H_LEADER_STOP, priority: 3}
   title: Приоритеты проверок парка
   classes: [Farm]
   entry: targeted
@@ -25,6 +32,9 @@
   required: [F02, F06, F08]
   outputs: [energy_priorities, recurrence_priorities]
 - id: F04
+  alternatives:
+    - {hypothesis: H_SEQUENCE, priority: 1}
+    - {hypothesis: H_OPEN, priority: 2}
   title: Хронология событий
   classes: [Farm, Turbine]
   entry: both
@@ -32,6 +42,11 @@
   required: [F14]
   outputs: [timeline, open_events]
 - id: F05
+  alternatives:
+    - {hypothesis: H_STOP_REPEAT, priority: 1}
+    - {hypothesis: H_STOP_POWER, priority: 2}
+    - {hypothesis: H_ICING, priority: 3}
+    - {hypothesis: H_SERVICE, priority: 4}
   title: Длительность остановок
   classes: [Farm, Turbine]
   entry: both
@@ -39,6 +54,9 @@
   required: [F04]
   outputs: [stop_intervals, duration, unknown_ends]
 - id: F06
+  alternatives:
+    - {hypothesis: H_LINK_GROUP, priority: 1}
+    - {hypothesis: H_LINK_RECOVERY, priority: 2}
   title: Групповые эпизоды потери связи
   classes: [Farm, Turbine]
   entry: both
@@ -57,6 +75,9 @@
     - {hypothesis: H_LIMIT, priority: 20}
     - {hypothesis: H_WIND, priority: 30}
 - id: F08
+  alternatives:
+    - {hypothesis: H_RECURRENCE, priority: 1}
+    - {hypothesis: H_FREQUENCY, priority: 2}
   title: Повторы и изменение частоты сообщений
   classes: [Farm, Turbine]
   entry: both
@@ -64,6 +85,10 @@
   required: [F04]
   outputs: [recurrences, frequency_change]
 - id: F09
+  alternatives:
+    - {hypothesis: H_HOT_LOAD, priority: 1}
+    - {hypothesis: H_HOT_INLET, priority: 2}
+    - {hypothesis: H_HOT_GAP, priority: 3}
   title: Температурные отклонения редуктора
   classes: [Farm, Turbine, Gearbox, Lubrication]
   entry: both
@@ -80,6 +105,8 @@
   required: [F09]
   outputs: [pressure_change, particle_observations]
 - id: F11
+  alternatives:
+    - {hypothesis: H_BIN, priority: 1}
   title: Сравнение мощности по диапазонам ветра
   classes: [Farm, Turbine]
   entry: targeted
@@ -96,6 +123,9 @@
   required: [F11]
   outputs: [sector_comparison, controls]
 - id: F13
+  alternatives:
+    - {hypothesis: H_EXPORT_GAPS, priority: 1}
+    - {hypothesis: H_SHIFT, priority: 2}
   title: Сверка отдачи парка с сетевым счётчиком
   classes: [Farm]
   entry: both
@@ -103,6 +133,10 @@
   required: [F14]
   outputs: [common_intervals, energy_difference]
 - id: F14
+  alternatives:
+    - {hypothesis: H_ARCHIVE, priority: 1}
+    - {hypothesis: H_CHANNEL, priority: 2}
+    - {hypothesis: H_COMMON_GAP, priority: 3}
   title: Пригодность данных для анализа
   classes: [Farm, Device, Component]
   entry: both

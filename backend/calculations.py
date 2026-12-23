@@ -124,6 +124,7 @@ class Calculation:
         self.rules = memory.catalog.rules(task.check)
         self.sources: dict[Source, None] = {}
         self.channels = task.channels
+        self.outputs: dict[str, list[Fact]] = defaultdict(list)
         self.versions = tuple(
             Source(item.name, item.version, 'knowledge/frames/slots.yaml')
             for item in memory.catalog.bundle.schema.calculations if item.name in plan.calculations
@@ -160,6 +161,7 @@ class Calculation:
         fact = Fact(identity, scope, key, value, unit, quality, coverage,
                     (*self.sources, *self.versions), None, context)
         if keep:
+            self.outputs[slot].append(fact)
             self.memory.retain(fact)
             if self.limitations:
                 conditions = ['missing'] if value is None else ['present']

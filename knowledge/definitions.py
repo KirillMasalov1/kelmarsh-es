@@ -81,6 +81,7 @@ class Hypothesis:
     version: int = 1
     verification: str = ''
     next_step: str = ''
+    messages: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -84,3 +84,11 @@ WorkingMemory.finish сохраняет подписи и шаблоны. explai
 и F12. Движок передаёт группы Verification в Outcome. answers.compose_answer
 строит краткий вывод по ним. Проверки в tests/test_verification.py и
 tests/test_engine.py. См. [ADR-018](../docs/decisions/018-verification.md).
+
+Для F11 verification.review_rules читает WIND.01. Для остальных девяти
+вопросов scenario_checks.review_scenario связывает результаты расчёта
+Calculation.outputs и показания того же снимка с гипотезами каталога.
+Движок может дополнить F09 проверкой F10 и F11 проверкой F12.
+answers.compose_verdict формирует вывод по запрошенному вопросу и указывает
+следующий шаг. Примеры есть в tests/test_scenario_checks.py.
+См. [ADR-019](../docs/decisions/019-scenario-verdicts.md).

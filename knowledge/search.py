@@ -75,11 +75,17 @@ def load_search(root: Path = ROOT, *, classes: set[str] | None = None) -> Search
             if 'verification' in row:
                 nonempty_text(row['next_step'])
                 if row['verification'] not in (
-                    'stop', 'limit', 'performance', 'wind', 'OIL.01', 'SECTOR.01',
+                    'stop', 'limit', 'performance', 'wind', 'OIL.01', 'SECTOR.01', 'WIND.01',
+                    'monthly_energy', 'timeline', 'priorities', 'stops', 'communication',
+                    'repeats', 'temperature', 'balance', 'coverage',
                 ):
                     raise ContractError('Неизвестный способ проверки гипотезы')
+            if 'messages' in row and row.get('verification') != 'stops':
+                raise ContractError('Сообщения задаются для проверки остановок')
             hypotheses.append(Hypothesis(**{
-                **row, 'checks': unique_names(row['checks']),
+                **row, 'checks': (() if row.get('verification') and row['checks'] == []
+                                  else unique_names(row['checks'])),
+                'messages': unique_names(row['messages']) if 'messages' in row else (),
                 'version': positive_integer(row.get('version', 1)),
             }))
         graph = {}

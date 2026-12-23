@@ -117,7 +117,7 @@ export interface Verification {
   readonly measurements: string;
   readonly next_step: string;
   readonly decision_id: string;
-  readonly unit: "interval" | "episode" | "comparison";
+  readonly unit: "interval" | "episode" | "comparison" | "period";
 }
 
 export interface Request {

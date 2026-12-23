@@ -56,6 +56,13 @@ class VerificationTests(unittest.TestCase):
 
         for after, expected in ((84, 'supported'), (85, 'against'), (None, 'insufficient')):
             memory = infer((check,), catalog, read)
+            root = Check('F09', check.scope)
+            combined = infer((root, check), catalog, read)
+            self.assertEqual([outcome.check for outcome in combined.outcomes], [root, check])
+            self.assertEqual(sum(item.rule.id == 'OIL.01' for item in combined.decisions), 1)
+            linked = [item for item in combined.outcomes[0].verifications
+                      if item.hypothesis == 'H_PRESSURE']
+            self.assertEqual(tuple(linked), combined.outcomes[1].verifications)
             review, = memory.outcomes[0].verifications
             self.assertEqual(review.status, expected)
             self.assertEqual(review.example.period.start, START + 6 * STEP)
@@ -84,6 +91,11 @@ class VerificationTests(unittest.TestCase):
         for size, status in ((29, 'insufficient'), (30, 'against')):
             check = Check('F12', Scope('1', Period(START, START + size * 2 * STEP)))
             memory = infer((check,), catalog, read)
+            parent, = infer((Check('F11', check.scope),), catalog, read).outcomes
+            self.assertEqual({item.hypothesis for item in parent.verifications},
+                             {'H_BIN', 'H_SECTOR'})
+            sector = next(row for row in parent.verifications if row.hypothesis == 'H_SECTOR')
+            self.assertEqual(sector.status, status)
             outcome, = memory.outcomes
             review, = outcome.verifications
             self.assertEqual(review.status, status)

@@ -200,8 +200,12 @@ def _build(root: Path, manifest: dict, source: Source) -> Bundle:
                     production.rule.id == item.verification and production.rule.goal == plan.goal
                     for production in productions
                 ), f'Нет проверяющего правила для {item.id}')
+            elif not plan.explanation:
+                require(item.verification == plan.operation,
+                        f'Метод проверки не соответствует цели {plan.goal}')
             else:
-                require(plan.explanation and plan.operation in ('losses', 'low_power'),
+                require(item.verification in ('stop', 'limit', 'performance', 'wind')
+                        and plan.operation in ('losses', 'low_power'),
                         f'Нет проверки отклонений для {item.id}')
     emitted = {key for production in productions for key in production.produces}
     for plan in execution:

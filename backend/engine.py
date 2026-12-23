@@ -17,6 +17,7 @@ from .explanation import explain
 from .memory import Result, Status, Task, WorkingMemory
 from .postgres_facts import read_events, read_facts, read_snapshot
 from .verification import review_rules, verify
+from .scenario_checks import CHECKS, review_scenario
 
 
 # Итог вопроса по нескольким исполнителям — худший из них, в этом порядке.
@@ -89,6 +90,8 @@ class _Search:
         self.sequence = count()
         self.priorities: dict[Task, int] = {}
         self.alternatives = {}
+        self.requested: set[Task] = set()
+        self.supplements: dict[Task, Task] = {}
 
     def route(self, check: Check, channels: tuple[str, ...] | None = None) -> tuple[Task, ...]:
         """Сохранить область вопроса и определить исполнителей по отношению PART_OF."""
@@ -201,9 +204,14 @@ class _Search:
             if plan.explanation and result.stop_windows and hypotheses:
                 speed = dict(self.plans['F11'].parameters)
                 result.verifications = verify(job, hypotheses, (speed['min_speed'], speed['max_speed']))
+            elif hypotheses and plan.operation in CHECKS:
+                if task in self.requested:
+                    result.verifications = review_scenario(job, hypotheses)
             elif hypotheses and not plan.explanation:
                 result.verifications = review_rules(job, hypotheses, previous)
-                if any(item.status == 'insufficient' for item in result.verifications):
+                if task in self.requested and any(
+                    item.status == 'insufficient' for item in result.verifications
+                ):
                     result.limited = True
 
             self.alternatives[task] = iter(goal.alternatives)
@@ -306,6 +314,7 @@ class _Search:
         """Запустить независимые корни и дождаться возврата всех зависимостей."""
         completed: dict[Check, None] = {}
         routes = {check: self.route(check) for check in roots}
+        self.requested = {task for tasks in routes.values() for task in tasks}
         for tasks in routes.values():
             for task in tasks:
                 if task not in self.memory.states:
@@ -320,6 +329,21 @@ class _Search:
             self.memory.record(task.check, f'Состояние проверки — {status.value}')
             completed[task.check] = None
             self.memory.states[task] = status
+            # F10 и F12 зависят от уже завершённой выборки. Обратного ожидания нет.
+            if task in self.requested:
+                scope = task.check.scope
+                extra = None
+                if task.check.goal == 'F09' and self.data.hot_runs.get(scope):
+                    extra = Check('F10', scope)
+                if task.check.goal == 'F11' and self.data.wind_pairs.get(scope):
+                    extra = Check('F12', scope)
+                if extra:
+                    child, = self.route(extra)
+                    self.supplements[task] = child
+                    self.memory.record(task.check, 'Дополнительная сверка по выборке',
+                                       children=(extra,))
+                    if child not in self.memory.states:
+                        self.enqueue(child, self.priorities[task])
             for parent in sorted(self.parents[task], key=lambda item: (
                 self.priorities[item], item.check.goal, item.check.scope.object_id, item.channels
             )):
@@ -349,7 +373,11 @@ class _Search:
             states.add(Status.PARTIAL)
         status = next(status for status in SEVERITY if status in states)
         cause = None
-        reviews = tuple(item for task in tasks for item in self.memory.results[task].verifications)
+        reviews = tuple(
+            item for task in tasks
+            for source in ((task, self.supplements[task]) if task in self.supplements else (task,))
+            for item in self.memory.results[source].verifications
+        )
         if self.plans[root.goal].explanation:
             if status == Status.CONFLICT or any(item.status == 'conflict' for item in reviews):
                 cause = 'conflict'

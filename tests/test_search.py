@@ -16,7 +16,8 @@ class SearchTests(unittest.TestCase):
         catalog = load_search()
         self.assertEqual({g.id for g in catalog.goals}, {f'F{i:02}' for i in range(1, 15)})
         self.assertIs(catalog.branches('F02')[0], catalog.branches('F07')[0])
-        self.assertEqual(catalog.branches('F14'), ())
+        for goal in catalog.goals:
+            self.assertTrue(catalog.branches(goal.id))
         with self.assertRaises(ContractError):
             catalog.branches('unknown')
 

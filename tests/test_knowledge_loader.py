@@ -53,9 +53,9 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual(len(bundle.schema.pilots), 8)
         self.assertEqual(len(bundle.productions), 27)
         self.assertEqual(len(bundle.goals), 14)
-        self.assertEqual({item.id for item in bundle.hypotheses}, {
-            'H_STOP', 'H_LIMIT', 'H_PERFORMANCE', 'H_WIND', 'H_PRESSURE', 'H_SECTOR',
-        })
+        linked = {branch.hypothesis for goal in bundle.goals for branch in goal.alternatives}
+        self.assertEqual({item.id for item in bundle.hypotheses}, linked)
+        self.assertTrue(all(item.verification and item.next_step for item in bundle.hypotheses))
 
     def test_templates(self) -> None:
         """Позиции, родительские пути и источники сохраняются после чтения."""

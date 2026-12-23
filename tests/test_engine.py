@@ -339,6 +339,13 @@ class EngineTests(unittest.TestCase):
                 self.assertIn(checks[0], memory.completed)
                 report = explain(Analysis(request, (SOURCE,), memory))
                 self.assertTrue(report.metrics or report.findings)
+                outcome, = report.outcomes
+                self.assertTrue(outcome.verdict)
+                self.assertTrue(outcome.verifications)
+                decisions = {item.id for item in report.decisions}
+                for item in outcome.verifications:
+                    self.assertIn(item.decision_id, decisions)
+                    self.assertTrue(item.reason and item.next_step)
 
     def test_reuse_operation(self) -> None:
         """Загрузить новый вопрос из YAML и воспроизвести ответ после удаления файлов."""

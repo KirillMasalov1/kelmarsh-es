@@ -241,10 +241,9 @@ def review_rules(job: Calculation, hypotheses: tuple[Hypothesis, ...],
     # При коротком замыкании SECTOR.01 в решении может не быть числа наблюдений.
     # Его отсутствие в списке решающих входов не означает пропуск измерения.
     sectors = defaultdict(dict)
-    if 'SECTOR.01' in definitions:
-        for fact in memory.facts.values():
-            if fact.scope == job.scope and fact.key.startswith(job.plan.goal + '.'):
-                sectors[fact.context][fact.key] = fact.value
+    for rows in job.outputs.values():
+        for fact in rows:
+            sectors[fact.context][fact.key] = fact.value
     for decision in memory.decisions[previous:]:
         item = definitions.get(decision.rule.id)
         if item is None:
@@ -264,21 +263,38 @@ def review_rules(job: Calculation, hypotheses: tuple[Hypothesis, ...],
             unit = 'comparison'
             threshold = next(prop.value for prop in decision.rule.parameters if prop.key == 'sample')
             by_key = sectors[key[3]]
-            size = by_key.get('F12.smallest_sample')
+            wind = item.verification == 'WIND.01'
+            size = by_key.get('F11.count' if wind else 'F12.smallest_sample')
             if status == 'against' and (size is None or size < threshold):
                 status = 'insufficient'
-            measurements = f'{key[3]}. Требуется не менее {threshold} в каждой группе.'
-            gap = by_key.get('F12.sector_gap')
-            if gap is not None:
-                measurements += f' Разность между сектором и контролем {gap:+g} кВт.'
+            if wind:
+                delta = by_key['F11.median_delta']
+                measurements = (f'{key[3]}. Медианная разность {delta:+g} кВт. '
+                                f'Наблюдений {size}, требуется не менее {threshold}.')
+            else:
+                measurements = f'{key[3]}. Требуется не менее {threshold} в каждой группе.'
+                gap = by_key.get('F12.sector_gap')
+                if gap is not None:
+                    measurements += f' Разность между сектором и контролем {gap:+g} кВт.'
         reason = {'supported': item.support, 'against': item.against,
                   'insufficient': 'Недостаточно сопоставимых измерений',
                   'conflict': 'Входные измерения противоречат друг другу'}[status]
         action = item.next_step
         if status == 'insufficient':
             action = ('Проверьте давление и обороты за час до начала каждого нагрева.'
-                      if unit == 'episode' else 'Расширьте период для набора обеих выборок.')
+                      if unit == 'episode' else 'Расширьте период для набора наблюдений.')
         results.append(Verification(item.id, item.statement, status, count, scope,
                                     reason + '. ' + item.limitation + '.', measurements,
                                     action, decision.id, unit))
+    if not results:
+        for item in hypotheses:
+            reason = {
+                'OIL.01': 'Нет температурных серий для проверки давления.',
+                'WIND.01': 'Нет подходящих пар машин и скоростей ветра.',
+                'SECTOR.01': 'Нет парных измерений в секторе и контроле.',
+            }[item.verification]
+            job.memory.record(job.check, reason)
+            results.append(Verification(item.id, item.statement, 'insufficient', 1, job.scope,
+                                        reason, '', item.next_step, memory.decisions[-1].id,
+                                        'period'))
     return tuple(results)

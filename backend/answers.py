@@ -296,6 +296,8 @@ def _stops(data: Facts) -> list[str]:
         return ['Записей в журнале за этот период нет, поэтому длительность остановок неизвестна.']
     total = sum(value for _, value in ranking)
     if not total:
+        if any(fact.value for fact in data.rows('F04.open_stops')):
+            return ['Есть остановки без окончания. Длительность по ним неизвестна.']
         return ['Остановок за этот период в журнале нет.']
     count = int(sum(value for _, value in data.by_device('intervals')))
     stops = plural(count, 'остановка', 'остановки', 'остановок')
@@ -330,7 +332,7 @@ def _communication(data: Facts) -> list[str]:
     if count is None:
         return ['Записей в журнале за этот период нет, поэтому о потерях связи судить нельзя.']
     if not count:
-        return ['Связь ни разу не пропадала у нескольких турбин одновременно.']
+        return ['В закрытых записях не найдено одновременных групповых потерь связи.']
     lines = [f'Связь пропадала сразу у нескольких турбин '
              f'{plural(int(count), "раз", "раза", "раз")}.']
     groups = {fact.scope.period for fact in data.rows('group_devices')}
@@ -490,11 +492,16 @@ def _wind(data: Facts) -> list[str]:
     if not pairs:
         return ['Сравнить не с чем: нет времени, когда соседние турбины той же высоты работали '
                 'при одинаковом ветре.']
+    incomplete = sum(row.count for row in data.outcome.verifications
+                     if row.hypothesis == 'H_BIN' and row.status == 'insufficient'
+                     and row.unit == 'comparison')
+    if incomplete == len(data.rows('median_delta')):
+        return ['Для вывода об отставании в каждом диапазоне слишком мало наблюдений.']
     worse = defaultdict(int)
     for context in {fact.context for fact in data.matched()}:
         left, right, _ = _pair(context)
         worse[left, right] += 1
-    lines = []
+    lines = [f'Сравнений с малой выборкой без оценки — {incomplete}.'] if incomplete else []
     for (left, right), rows in sorted(pairs.items()):
         if (right, left) in pairs and left > right:
             continue
@@ -502,18 +509,18 @@ def _wind(data: Facts) -> list[str]:
         ranges = plural(len(rows), 'диапазона', 'диапазонов', 'диапазонов')
         parts = [f'{turbine(device)} заметно отстаёт в {count} из {ranges} ветра'
                  for device, count in ((left, worse[left, right]), (right, worse[right, left])) if count]
-        lines.append(f'{title(turbine(left))} и {right}: {"; ".join(parts) or "заметного отставания нет"}. '
+        lines.append(f'{title(turbine(left))} и {right}: {"; ".join(parts) or "заметное отставание не установлено"}. '
                      f'При самом частом ветре {common[2]} турбина {left} выдаёт {_compared(common[1])}.')
     if data.several:
         laggards = sorted({left for (left, _), count in worse.items() if count})
         if not laggards:
-            return ['Ни одна турбина не отстаёт заметно от соседних при одинаковом ветре.', *lines]
+            return ['На проверенных диапазонах заметное отставание не установлено.', *lines]
         return [f'При одинаковом ветре от соседних заметно отстают турбины: {", ".join(laggards)}.', *lines]
     name = title(turbine(data.devices[0]))
     rivals = sorted(right for (_, right), count in worse.items() if count)
     if rivals:
         return [f'{name} при одинаковом ветре заметно отстаёт от соседних: {", ".join(rivals)}.', *lines]
-    return [f'{name} при одинаковом ветре не отстаёт заметно от соседних.', *lines]
+    return [f'{name}. В проверенных диапазонах заметное отставание не установлено.', *lines]
 
 
 def _sectors(data: Facts) -> list[str]:
@@ -622,6 +629,42 @@ def compose_answer(outcome: Outcome, memory: Memory) -> tuple[str, ...]:
     return tuple(composer(Facts(outcome, memory))) if composer else ()
 
 
+def scenario_verdict(outcome: Outcome) -> tuple[str, ...]:
+    """Сводить только однородные наблюдения внутри версии, включая пропуски."""
+    groups = defaultdict(list)
+    for review in outcome.verifications:
+        groups[review.hypothesis].append(review)
+    lines = []
+    order = ('conflict', 'supported', 'against', 'insufficient', 'unchecked')
+    primary = min(outcome.verifications, key=lambda row: order.index(row.status))
+    if primary.status == 'conflict' or outcome.status == 'conflict':
+        lines.append('Есть противоречия. Сверьте спорные показания перед выводом о причине.')
+    units = {'period': 'объектов', 'comparison': 'сравнений', 'episode': 'эпизодов'}
+    for rows in sorted(groups.values(), key=lambda items: min(
+            order.index(row.status) for row in items)):
+        chosen = min(rows, key=lambda row: order.index(row.status))
+        available = [row for row in rows if row.status in ('supported', 'against', 'conflict')]
+        if not available:
+            lines.append(f'{chosen.statement} — {chosen.reason[0].lower()}{chosen.reason[1:]}')
+            continue
+        if len(rows) == 1 and chosen.count == 1:
+            lines.append(f'{chosen.reason} {chosen.measurements}')
+            continue
+        count = sum(row.count for row in available if row.status == chosen.status)
+        total = sum(row.count for row in available)
+        detail = f'Таких {units[chosen.unit]} — {count} из {total} с оценкой.'
+        if len(rows) > len(available):
+            detail += ' Часть данных осталась без оценки.'
+        lines.append(f'{chosen.reason} {detail}')
+    if outcome.status in ('partial', 'insufficient'):
+        lines.append('Вывод ограничен доступными данными.')
+    if all(row.status == 'unchecked' for row in outcome.verifications):
+        lines.append('Следующий шаг. Выберите период, в котором зарегистрированы нужные события.')
+    else:
+        lines.append(f'Следующий шаг. {primary.next_step}')
+    return tuple(dict.fromkeys(lines))
+
+
 def compose_verdict(outcome: Outcome) -> tuple[str, ...]:
     """Свести версии по всем машинам, считая каждую группу только внутри своей версии."""
     reviews = outcome.verifications
@@ -634,12 +677,17 @@ def compose_verdict(outcome: Outcome) -> tuple[str, ...]:
             return ('Данные противоречивы. Сначала сверьте исходные измерения.',)
         if outcome.cause:
             return ('Недостаточно оснований для вывода о причине. Проверьте покрытие данных.',)
+        if outcome.status in ('insufficient', 'partial', 'conflict'):
+            return ('Данных для проверки версий недостаточно.',
+                    'Следующий шаг. Проверьте охват объекта и доступность источников за период.')
         return ()
 
     priority = ('conflict', 'confirmed', 'supported', 'insufficient', 'against', 'refuted',
                 'unchecked')
     main = min(reviews, key=lambda item: (priority.index(item.status), -item.count))
-    if outcome.cause == 'conflict' or main.status == 'conflict':
+    if outcome.check.goal not in ('F02', 'F07', 'F10', 'F12'):
+        return scenario_verdict(outcome)
+    if outcome.status == 'conflict' or outcome.cause == 'conflict' or main.status == 'conflict':
         conclusion = 'Есть противоречия. Вывод по спорным наблюдениям отложен до сверки данных.'
     elif outcome.cause == 'confirmed':
         conclusion = 'Причина подтверждена по критерию проверки за период.'
@@ -668,6 +716,9 @@ def compose_verdict(outcome: Outcome) -> tuple[str, ...]:
         chosen = (min(decisive, key=lambda item: (priority.index(item.status), -item.count))
                   if decisive else max(items, key=lambda item: item.count))
         count = sum(item.count for item in items if item.reason == chosen.reason)
+        if chosen.unit == 'period':
+            lines.append(chosen.reason)
+            continue
         unit = {'interval': 'меток', 'episode': 'эпизодов', 'comparison': 'сравнений'}[chosen.unit]
         lines.append(f'{chosen.reason} Таких {unit} — {count} из {total}.')
     if outcome.status in ('partial', 'insufficient'):

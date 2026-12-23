@@ -211,7 +211,7 @@ class Verification:
     measurements: str
     next_step: str
     decision_id: str
-    unit: Literal['interval', 'episode', 'comparison'] = 'interval'
+    unit: Literal['interval', 'episode', 'comparison', 'period'] = 'interval'
 
 
 @dataclass(frozen=True, slots=True)
