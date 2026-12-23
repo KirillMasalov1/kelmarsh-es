@@ -187,14 +187,25 @@ function questionResult(outcome, heading, report, index, name) {
     fact.key === 'F09.comparable_hours' && fact.value > 0))) {
     advice = 'Проверьте доступность температуры, оборотов и мощности у соседних машин за тот же период.';
   }
+  // Наблюдение и ограничение — первый пример, объяснения и действия — все разные тексты.
   const notes = [];
-  for (const kind of ['observation', 'hypothesis', 'limitation', 'recommendation']) {
-    const item = related.find(finding => finding.kind === kind);
-    if (!item) continue;
-    const device = item.scope.object_id;
-    notes.push(el('div', {}, el('p', {}, el('strong', {}, KIND[kind] + ' · '),
-      device !== scope.object_id ? name(device) + ' · ' : '', plain(item.text)),
-      grounds(item, report.explanations[report.findings.indexOf(item)], index)));
+  let recommended = false;
+  for (const [kind, limit] of [['observation', 1], ['hypothesis', 3], ['recommendation', 3], ['limitation', 1]]) {
+    const unique = new Map();
+    for (const item of related) {
+      if (item.kind !== kind) continue;
+      const text = plain(item.text);
+      if (!unique.has(text)) unique.set(text, { item, devices: new Set() });
+      unique.get(text).devices.add(item.scope.object_id);
+    }
+    for (const [text, { item, devices }] of [...unique].slice(0, limit)) {
+      const others = [...devices].filter((device) => device !== scope.object_id).map(name);
+      const title = kind === 'recommendation' ? 'что сделать' : kind === 'hypothesis' ? 'почему так может быть' : KIND[kind];
+      recommended ||= kind === 'recommendation';
+      notes.push(el('div', { class: kind === 'recommendation' ? 'advice' : '' }, el('p', {}, el('strong', {}, title + ' · '),
+        others.length ? others.join(', ') + ' · ' : '', text),
+        grounds(item, report.explanations[report.findings.indexOf(item)], index)));
+    }
   }
   return el('article', { class: 'question-result', 'data-goal': goal },
     el('div', { class: 'answer-title' }, el('h3', {}, heading), el('span', {}, status)),
@@ -204,8 +215,8 @@ function questionResult(outcome, heading, report, index, name) {
     !lines.length && el('p', {}, 'Для этого вопроса нет числового итога за выбранный период.'),
     meaning && el('p', { class: 'meaning' }, meaning),
     ...notes,
-    related.length > notes.length && el('p', { class: 'meaning' }, 'Здесь показан первый пример каждого типа. Все выводы и основания приведены ниже.'),
-    advice && el('p', { class: 'advice' }, el('strong', {}, 'Что проверить дальше · '), advice));
+    related.length > notes.length && el('p', { class: 'meaning' }, 'Здесь показана часть выводов. Все выводы и основания приведены ниже.'),
+    advice && !recommended && el('p', { class: 'advice' }, el('strong', {}, 'Что проверить дальше · '), advice));
 }
 
 function reportView(report, state, { demo, more }) {
@@ -214,7 +225,13 @@ function reportView(report, state, { demo, more }) {
   const goalTitle = (id) => (state.options.find((o) => o.id === id) || { title: id }).title;
   const name = (id) => title(state.assets, id);
   const heading = 'Экспертное заключение · ' + name(s.object_id);
-  const list = report.findings.map((finding, i) => ({ finding, text: report.explanations[i] }));
+  // Одинаковое действие повторяется для каждого эпизода — в списке оставляем его один раз.
+  const advised = new Set();
+  const list = report.findings.map((finding, i) => ({ finding, text: report.explanations[i] })).filter(({ finding }) => {
+    if (finding.kind !== 'recommendation') return true;
+    const key = plain(finding.text);
+    return !advised.has(key) && advised.add(key);
+  });
   return [el('div', { class: 'rise report' },
     el('section', {}, el('h2', { class: 'head' }, heading), el('p', { style: 'color:var(--mute)' }, interval(s.period) + ' · конец периода не включён'),
       ...report.outcomes.map((o) => questionResult(o, goalTitle(o.check.goal), report, index, name))),

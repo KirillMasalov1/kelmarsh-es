@@ -172,3 +172,17 @@ class LoaderTests(unittest.TestCase):
             (root / 'signals/catalog.yaml').unlink()
             with self.assertRaises(ContractError):
                 load_bundle(root)
+
+
+class AdviceTests(unittest.TestCase):
+    """Отчёт должен подсказывать действие по каждому вопросу."""
+
+    def test_every_goal_has_recommendation(self) -> None:
+        """У каждой цели есть правило с проверяемым следующим шагом."""
+        bundle = load_bundle()
+        advised = {
+            production.rule.goal for production in bundle.productions
+            if any(action.kind == 'finding' and action.target == 'recommendation'
+                   for action in production.program.actions)
+        }
+        self.assertEqual({goal.id for goal in bundle.goals} - advised, set())

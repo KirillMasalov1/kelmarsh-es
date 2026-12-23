@@ -1,7 +1,7 @@
 schema: 1
 rules:
   - id: LOSS.R01
-    version: "2"
+    version: "3"
     goal: F02
     description: Сравнить фактическую мощность с потенциальной
     source: {name: Kelmarsh ES, version: "1", locator: docs/potential.md}
@@ -18,6 +18,9 @@ rules:
         - finding:
             kind: observation
             text: Фактическая мощность выше расчётного ориентира.
+        - finding:
+            kind: recommendation
+            text: "Интервалы, где мощность выше ориентира, не считайте потерей. Проверьте, какой ориентир потенциальной мощности применён и пригоден ли там канал ветра."
       unmatched: []
       insufficient:
         - finding:
@@ -28,7 +31,7 @@ rules:
             kind: limitation
             text: Входные данные противоречат друг другу. Проверьте источники.
   - id: LOSS.R02
-    version: "1"
+    version: "2"
     goal: F02
     description: Выделить зарегистрированную компоненту простоя
     source: {name: Kelmarsh ES, version: "1", locator: docs/rule-catalog.md}
@@ -49,11 +52,14 @@ rules:
         - finding:
             kind: observation
             text: Поставщик отнёс часть потерь к простою. Требуется сверка с журналом.
+        - finding:
+            kind: recommendation
+            text: "Откройте вопрос «Длительность остановок» за тот же период и сопоставьте метки простоя с записями Stop в журнале: код, сообщение, начало и конец."
       unmatched: []
       insufficient: []
       conflict: []
   - id: LOSS.R03
-    version: "1"
+    version: "2"
     goal: F02
     description: Выделить зарегистрированную компоненту ограничения
     source: {name: Kelmarsh ES, version: "1", locator: docs/rule-catalog.md}
@@ -74,6 +80,9 @@ rules:
         - finding:
             kind: observation
             text: Поставщик отнёс часть потерь к ограничению мощности. Требуется сверка с журналом.
+        - finding:
+            kind: recommendation
+            text: "Сверьте метки ограничения с уставкой мощности и записями журнала об ограничениях. Учётная категория сама не показывает, кто и почему ограничил мощность."
       unmatched: []
       insufficient: []
       conflict: []
