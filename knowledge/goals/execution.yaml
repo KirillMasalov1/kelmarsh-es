@@ -1,6 +1,6 @@
 # owner задаёт класс исполнителя, inputs дополняют зависимости правил и lineage.
 F01: {operation: monthly_energy, owner: Turbine, calculations: [turbine_monthly_facts, F01.features.v1], inputs: [turbine_measurements.export_kwh]}
-F02: {operation: losses, owner: Turbine, calculations: [backend.losses.calculate_losses, F02.features.v1], aggregate: sum, sum_slots: [positive_kwh, negative_kwh, balance_kwh]}
+F02: {operation: losses, owner: Turbine, calculations: [backend.losses.calculate_losses, F02.features.v1, F02.shares.v1], aggregate: sum, sum_slots: [positive_kwh, negative_kwh, balance_kwh, stop_kwh, limit_kwh, lagging_kwh, unexplained_kwh], parameters: {limit_tolerance: 0.05}}
 F03: {operation: priorities, owner: Farm, calculations: [F03.features.v1], inputs: [turbine_measurements.lost_kwh]}
 F04: {operation: timeline, owner: Device, calculations: [F04.features.v1]}
 F05: {operation: stops, owner: Turbine, calculations: [F05.features.v1]}

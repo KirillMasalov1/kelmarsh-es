@@ -176,6 +176,9 @@ function questionResult(outcome, heading, report, index, name) {
   }
   const related = report.findings.filter(item => item.decision_ids.some(id =>
     index.decisions.get(id)?.check.goal === goal));
+  // Вывод за весь период важнее совета по отдельному десятиминутному интервалу.
+  const span = (item) => Date.parse(item.scope.period.end) - Date.parse(item.scope.period.start);
+  const ranked = [...related].sort((left, right) => span(right) - span(left));
   const status = outcome.cause && outcome.status === 'exhausted'
     ? 'расчёт выполнен' : STATUS[outcome.status] || outcome.status;
   const cause = causeLabels[outcome.cause];
@@ -192,7 +195,7 @@ function questionResult(outcome, heading, report, index, name) {
   let recommended = false;
   for (const [kind, limit] of [['observation', 1], ['hypothesis', 3], ['recommendation', 3], ['limitation', 1]]) {
     const unique = new Map();
-    for (const item of related) {
+    for (const item of ranked) {
       if (item.kind !== kind) continue;
       const text = plain(item.text);
       if (!unique.has(text)) unique.set(text, { item, devices: new Set() });

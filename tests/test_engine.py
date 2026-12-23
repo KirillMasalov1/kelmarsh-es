@@ -111,6 +111,21 @@ class EngineTests(unittest.TestCase):
                             and 'критерий' in line for line in report.explanations))
         self.assertFalse(any('Причина подтверждена' in item.text for item in report.findings))
 
+    def test_loss_shares(self) -> None:
+        """Группы складываются в недовыработку, пилотный вывод требует большинства."""
+        memory = infer((Check('F02', self.request.scope),), self.catalog, self.read)
+        values = {fact.key: fact.value for fact in memory.facts}
+        parts = ('stop', 'limit', 'lagging', 'unexplained')
+        self.assertAlmostEqual(sum(values[f'F02.{name}_kwh'] for name in parts),
+                               values['F02.positive_kwh'])
+        matched = {decision.rule.id for decision in memory.decisions
+                   if decision.rule.id.startswith('LOSS.P') and decision.outcome == 'matched'}
+        majority = {f'LOSS.P0{number}' for number, name in enumerate(parts, 1)
+                    if values[f'F02.{name}_share'] > 0.5}
+        self.assertEqual(matched, majority)
+        self.assertFalse([item for item in memory.findings if 'Основная часть' in item.text
+                          and 'Недостаточно' in item.text])
+
     def test_cycle_and_missing_route(self) -> None:
         """Остановить повторную зависимость и продолжить независимую ветвь."""
         bundle = self.catalog.bundle

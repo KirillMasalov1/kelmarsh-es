@@ -170,9 +170,16 @@ class Calculation:
                 self.memory.contexts[fact.id] = context
         return fact
 
-    def apply(self, *facts: Fact, context: str = '') -> set[str]:
-        """Проверить один период, эпизод или интервал всеми применимыми правилами."""
-        return self.memory.evaluate(Check(self.check.goal, facts[0].scope), self.rules, facts, context)
+    def apply(self, *facts: Fact, context: str = '', window: str | None = None) -> set[str]:
+        """Проверить один период, эпизод или интервал применимыми правилами.
+
+        window отбирает правила одного окна, когда у цели есть правила разных окон.
+        """
+        rules = self.rules if window is None else tuple(
+            rule for rule in self.rules
+            if self.memory.catalog.production(rule).program.window == window
+        )
+        return self.memory.evaluate(Check(self.check.goal, facts[0].scope), rules, facts, context)
 
     def limit(self, reason: str) -> None:
         """Указать, почему ответ неполон, сохранив независимые результаты."""
@@ -236,20 +243,24 @@ def coverage_check(job: Calculation) -> None:
                           limitation=True)
 
 
-def stop_alignment(job: Calculation, *, energy: bool) -> None:
+def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:
     """Сверить отклонения с закрытыми Stop по обеим трактовкам метки SCADA.
 
     Для метки t требуется покрытие [t − 10 минут, t + 10 минут).
     Засчитываем каждую метку один раз, даже если события перекрываются.
     В F02 дополнительно требуем точного согласования разбивки Total.
+
+    Returns:
+        Номера меток от начала периода, совпавших с закрытым Stop.
     """
     series = job.data.series
     power = series[job.scope, TURBINE + 'power_kw'].values
     potential = series[job.scope, TURBINE + 'potential_kw'].values
     total = series[job.scope, TOTAL_LOSS_CHANNEL].values if energy else ()
     rows = job.data.journal(job.scope)
+    matched = set()
     if not rows:
-        return
+        return matched
     bounds = Period(job.period.start - STEP, job.period.end)
     spans = merge_stops((event for event, _ in rows if event.device == job.device), bounds)
     span_index = deviations = matches = 0
@@ -273,9 +284,10 @@ def stop_alignment(job: Calculation, *, energy: bool) -> None:
             span_index += 1
         if span_index < len(spans) and spans[span_index].start <= moment - STEP:
             matches += 1
+            matched.add(index)
 
     if not deviations:
-        return
+        return matched
     job.sources[Source('Stop и SCADA', '1', 'docs/decisions/014-answer-coverage.md')] = None
     archives = {}
     for event, source in rows:
@@ -296,6 +308,46 @@ def stop_alignment(job: Calculation, *, energy: bool) -> None:
     job.memory.findings.append(Finding(
         job.scope, 'observation', reason, (job.memory.decisions[-1].id,),
     ))
+    return matched
+
+
+def loss_attribution(job: Calculation, stopped: set[int], positive_kwh: float,
+                     coverage: Coverage, quality: Quality) -> None:
+    """Разложить недовыработку по наблюдаемым признакам и применить правила о долях.
+
+    Каждый интервал с положительным Total относится ровно к одной группе в порядке:
+    закрытый Stop; уставка ниже ориентира при записанном ограничении; потеря,
+    отнесённая к производительности без простоя и ограничения; остальное.
+    Это распределение по признакам, а не установленная причина.
+    """
+    tolerance = job.parameters['limit_tolerance']
+    names = ('power_kw', 'potential_kw', 'setpoint_kw', 'downtime_kwh', 'curtailment_kwh',
+             'performance_kwh')
+    channels = job.read(job.device, tuple(TURBINE + name for name in names))
+    power, potential, setpoint, downtime, curtailment, performance = (
+        channels[TURBINE + name].values for name in names)
+    groups = dict.fromkeys(('stop', 'limit', 'lagging', 'unexplained'), 0.0)
+    for index, total in enumerate(job.data.series[job.scope, TOTAL_LOSS_CHANNEL].values):
+        if total is None or total <= 0:
+            continue
+        actual, reference, limit = power[index], potential[index], setpoint[index]
+        if index in stopped:
+            group = 'stop'
+        elif (None not in (actual, reference, limit) and (curtailment[index] or 0) > 0
+              and limit < reference and actual <= limit * (1 + tolerance)):
+            group = 'limit'
+        elif (downtime[index] == 0 and curtailment[index] == 0
+              and (performance[index] or 0) > 0):
+            group = 'lagging'
+        else:
+            group = 'unexplained'
+        groups[group] += total
+
+    for name, value in groups.items():
+        job.metric(f'{name}_kwh', value, 'kWh', coverage=coverage, quality=quality)
+    shares = [job.metric(f'{name}_share', value / positive_kwh, '1', coverage=coverage,
+                         quality=quality) for name, value in groups.items()]
+    job.apply(*shares, window='period')
 
 
 def losses(job: Calculation) -> None:
@@ -316,7 +368,7 @@ def losses(job: Calculation) -> None:
             residual = abs(inputs.lost_kwh - fsum(values[key] for key in components))
             facts.append(job.metric('absolute_residual_kwh', residual, 'kWh',
                                     scope=scope, keep=False))
-        job.apply(*facts)
+        job.apply(*facts, window='interval')
 
     job.metric('largest_signed_residual_kwh', largest_residual, 'kWh')
     channel = job.data.series[job.scope, TOTAL_LOSS_CHANNEL]
@@ -332,7 +384,9 @@ def losses(job: Calculation) -> None:
     if coverage.usable == coverage.expected and positive_kwh == 0:
         job.memory.current.no_deviation = True
     else:
-        stop_alignment(job, energy=True)
+        stopped = stop_alignment(job, energy=True)
+        if positive_kwh > 0:
+            loss_attribution(job, stopped, positive_kwh, coverage, quality)
 
 
 def low_power(job: Calculation) -> None:
@@ -677,8 +731,12 @@ OPERATIONS = {
     ),
     'losses': Operation(
         losses, ('positive_kwh', 'negative_kwh', 'balance_kwh', 'largest_signed_residual_kwh',
-                 'absolute_residual_kwh', 'deviations', 'stop_intervals'),
-        summable=('positive_kwh', 'negative_kwh', 'balance_kwh'),
+                 'absolute_residual_kwh', 'deviations', 'stop_intervals',
+                 'stop_kwh', 'limit_kwh', 'lagging_kwh', 'unexplained_kwh',
+                 'stop_share', 'limit_share', 'lagging_share', 'unexplained_share'),
+        ('limit_tolerance',),
+        summable=('positive_kwh', 'negative_kwh', 'balance_kwh',
+                  'stop_kwh', 'limit_kwh', 'lagging_kwh', 'unexplained_kwh'),
     ),
     'priorities': Operation(
         priorities, ('common', 'common_rank', 'loss_rank', 'repeat_rank', 'rank_changes',

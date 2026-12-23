@@ -50,8 +50,8 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual((power.header, power.unit, power.statistic), ('Power (kW)', 'kW', 'mean'))
         self.assertEqual(parents[power.key], 'Signal')
         self.assertIn('turbine_measurements.lost_kwh', bundle.schema.provider_estimates)
-        self.assertEqual(len(bundle.schema.pilots), 4)
-        self.assertEqual(len(bundle.productions), 23)
+        self.assertEqual(len(bundle.schema.pilots), 8)
+        self.assertEqual(len(bundle.productions), 27)
         self.assertEqual(len(bundle.goals), 14)
         self.assertEqual(len(bundle.hypotheses), 4)
 
@@ -118,7 +118,7 @@ class LoaderTests(unittest.TestCase):
             meter_rule['parameters'] = {}
             meter_rule['condition'] = {'quality': {'fact': 'energy', 'is': 'missing'}}
             path.write_text(yaml.safe_dump(document, allow_unicode=True))
-            self.assertEqual(len(load_rules(root)), 23)
+            self.assertEqual(len(load_rules(root)), 27)
             meter_rule['inputs']['energy'] = 'turbine_measurements.export_kwh'
             path.write_text(yaml.safe_dump(document, allow_unicode=True))
             with self.assertRaisesRegex(ContractError, 'Q01'):

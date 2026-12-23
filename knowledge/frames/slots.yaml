@@ -140,6 +140,18 @@ calculations:
     version: F02.features.v1
     slots:
       absolute_residual_kwh: kWh
+  F02.shares.v1:
+    owner: Turbine
+    version: F02.shares.v1
+    slots:
+      stop_kwh: kWh
+      limit_kwh: kWh
+      lagging_kwh: kWh
+      unexplained_kwh: kWh
+      stop_share: "1"
+      limit_share: "1"
+      lagging_share: "1"
+      unexplained_share: "1"
   F03.features.v1:
     owner: Farm
     version: F03.features.v1
@@ -222,6 +234,11 @@ lineage:
     inputs: [turbine_measurements]
     columns: [lost_kwh, performance_kwh, downtime_kwh, curtailment_kwh]
     period: interval
+    key: [object_id, start_utc, end_utc, comparison_context]
+  F02.shares.v1:
+    inputs: [turbine_measurements, events]
+    columns: [lost_kwh, power_kw, potential_kw, setpoint_kw, downtime_kwh, curtailment_kwh, performance_kwh]
+    period: period
     key: [object_id, start_utc, end_utc, comparison_context]
   F03.features.v1:
     inputs: [turbine_measurements, events]

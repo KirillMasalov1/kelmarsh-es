@@ -86,3 +86,99 @@ rules:
       unmatched: []
       insufficient: []
       conflict: []
+  - id: LOSS.P01
+    version: "1"
+    goal: F02
+    description: Основная часть недовыработки приходится на остановки
+    source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/016-loss-shares.md}
+    scope: {class: Turbine, window: period}
+    inputs:
+      share: F02.stop_share
+    parameters:
+      bound: {value: 0.5, unit: "1", source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/016-loss-shares.md}}
+    condition: {gt: [{fact: share}, {param: bound}]}
+    outcomes:
+      matched:
+        - finding:
+            kind: hypothesis
+            text: "По пилотному критерию основная часть недовыработки приходится на интервалы с закрытой остановкой по журналу. Причина самих остановок этим не установлена."
+        - finding:
+            kind: recommendation
+            text: "Начните с остановок: откройте «Длительность остановок», найдите самые долгие Stop и по их кодам и сообщениям передайте на разбор специалисту."
+      unmatched: []
+      insufficient:
+        - finding: {kind: limitation, text: Недостаточно данных для проверки «Основная часть недовыработки приходится на остановки».}
+      conflict:
+        - finding: {kind: limitation, text: Противоречивые основания проверки «Основная часть недовыработки приходится на остановки».}
+  - id: LOSS.P02
+    version: "1"
+    goal: F02
+    description: Основная часть недовыработки приходится на ограничение мощности
+    source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/016-loss-shares.md}
+    scope: {class: Turbine, window: period}
+    inputs:
+      share: F02.limit_share
+    parameters:
+      bound: {value: 0.5, unit: "1", source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/016-loss-shares.md}}
+    condition: {gt: [{fact: share}, {param: bound}]}
+    outcomes:
+      matched:
+        - finding:
+            kind: hypothesis
+            text: "По пилотному критерию основная часть недовыработки приходится на интервалы, где уставка ниже ориентира и записано ограничение."
+        - finding:
+            kind: recommendation
+            text: "Начните с ограничений: выясните, кто и по какому основанию задавал уставку в эти интервалы, и было ли ограничение плановым."
+      unmatched: []
+      insufficient:
+        - finding: {kind: limitation, text: Недостаточно данных для проверки «Основная часть недовыработки приходится на ограничение мощности».}
+      conflict:
+        - finding: {kind: limitation, text: Противоречивые основания проверки «Основная часть недовыработки приходится на ограничение мощности».}
+  - id: LOSS.P03
+    version: "1"
+    goal: F02
+    description: Основная часть недовыработки приходится на отставание при работе
+    source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/016-loss-shares.md}
+    scope: {class: Turbine, window: period}
+    inputs:
+      share: F02.lagging_share
+    parameters:
+      bound: {value: 0.5, unit: "1", source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/016-loss-shares.md}}
+    condition: {gt: [{fact: share}, {param: bound}]}
+    outcomes:
+      matched:
+        - finding:
+            kind: hypothesis
+            text: "По пилотному критерию основная часть недовыработки приходится на интервалы без простоя и ограничения: турбина вырабатывала меньше ориентира."
+        - finding:
+            kind: recommendation
+            text: "Начните с производительности: сравните турбину с соседними по диапазонам ветра и проверьте канал ветра и углы лопастей на этих метках."
+      unmatched: []
+      insufficient:
+        - finding: {kind: limitation, text: Недостаточно данных для проверки «Основная часть недовыработки приходится на отставание при работе».}
+      conflict:
+        - finding: {kind: limitation, text: Противоречивые основания проверки «Основная часть недовыработки приходится на отставание при работе».}
+  - id: LOSS.P04
+    version: "1"
+    goal: F02
+    description: Основную часть недовыработки признаки не объясняют
+    source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/016-loss-shares.md}
+    scope: {class: Turbine, window: period}
+    inputs:
+      share: F02.unexplained_share
+    parameters:
+      bound: {value: 0.5, unit: "1", source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/016-loss-shares.md}}
+    condition: {gt: [{fact: share}, {param: bound}]}
+    outcomes:
+      matched:
+        - finding:
+            kind: hypothesis
+            text: "По пилотному критерию основная часть недовыработки не согласуется ни с остановкой по журналу, ни с ограничением, ни с отставанием без простоя."
+        - finding:
+            kind: recommendation
+            text: "Начните с полноты данных: проверьте пропуски журнала и мощности и расхождение составляющих потерь с Total."
+      unmatched: []
+      insufficient:
+        - finding: {kind: limitation, text: Недостаточно данных для проверки «Основную часть недовыработки признаки не объясняют».}
+      conflict:
+        - finding: {kind: limitation, text: Противоречивые основания проверки «Основную часть недовыработки признаки не объясняют».}

@@ -2,4 +2,4 @@ schema: 1
 name: Kelmarsh ES
 version: "1"
 rules: [loss.yaml, scenarios.yaml]
-pilots: [OIL.SERIES, OIL.01, WIND.01, SECTOR.01]
+pilots: [OIL.SERIES, OIL.01, WIND.01, SECTOR.01, LOSS.P01, LOSS.P02, LOSS.P03, LOSS.P04]
