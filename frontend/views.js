@@ -37,7 +37,7 @@ function plain(text) {
     .replace(/ \((?:[a-z_]+(?:, )?)+\)/g, '')
     .replace(/\b(?:F\d\d\. |H_[A-Z]+\.? ?)/g, '')
     .replace(/\b(missing|not_loaded|suspect|partial)\b/g, (word) => QUALITY[word])
-    .replace(/\b(resolved|insufficient|conflict|exhausted)\b/g, (word) => STATUS[word])
+    .replace(/\b(resolved|partial|insufficient|conflict|exhausted)\b/g, (word) => STATUS[word])
     .replace('PART_OF', 'составу оборудования');
 }
 
@@ -122,17 +122,34 @@ function metricsView(report, assets, demo) {
   return el('section', {}, ...rows);
 }
 
+const causeLabels = {
+  confirmed: 'Причина подтверждена по критерию проверки.',
+  supported: 'Для части измерений есть свидетельства в пользу остановки. Подробности ниже.',
+  unconfirmed: 'Причину установить не удалось.',
+  conflict: 'Свидетельства о причине расходятся.',
+  no_deviation: 'В выбранном периоде отклонений вниз нет.',
+};
+
+function questionResult(outcome, title) {
+  const status = outcome.cause && outcome.status === 'exhausted'
+    ? 'расчёт выполнен' : STATUS[outcome.status] || outcome.status;
+  const cause = causeLabels[outcome.cause];
+  return el('div', { class: 'question-result' },
+    el('strong', {}, title), el('p', {}, status),
+    cause ? el('p', {}, cause) : null);
+}
+
 function reportView(report, state, { demo, more }) {
   const index = { facts: new Map(report.metrics.map((f) => [f.id, f])), decisions: new Map(report.decisions.map((d) => [d.id, d])) };
   const s = report.request.scope;
   const goalTitle = (id) => (state.options.find((o) => o.id === id) || { title: id }).title;
   const name = (id) => title(state.assets, id);
   const short = report.metrics.find((f) => f.key === 'F02.positive_kwh' && f.scope.object_id === s.object_id && f.value !== null);
-  const heading = short ? `${name(s.object_id)}: недовыработка ${number(Math.round(short.value / 1000))} МВт·ч` : name(s.object_id);
+  const heading = short ? `${name(s.object_id)}: недовыработка ${number(short.value / 1000)} МВт·ч` : name(s.object_id);
   const list = report.findings.map((finding, i) => ({ finding, text: report.explanations[i] }));
   return [el('div', { class: 'rise report' },
     el('section', {}, el('h2', { class: 'head' }, heading), el('p', { style: 'color:var(--mute)' }, when(s.period)),
-      ...report.outcomes.map((o) => el('p', {}, `${goalTitle(o.check.goal)}: ${STATUS[o.status] || o.status}.`))),
+      ...report.outcomes.map((o) => questionResult(o, goalTitle(o.check.goal)))),
     metricsView(report, state.assets, demo),
     el('section', {}, el('h2', { class: 'sub' }, 'Что нашлось'),
       list.length ? null : el('p', { class: 'line' }, 'Проверки завершены без заключений. Это не подтверждает исправность.'),

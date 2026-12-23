@@ -1,5 +1,7 @@
 /* Оформление утверждённого макета интерфейса. */
 body{margin:0}
+.question-result {border-left:3px solid var(--gold);padding:4px 16px;margin:16px 0}
+.question-result p {margin:4px 0;line-height:1.45}
 a{color:inherit}a:hover{opacity:.8}
 .k{--field:transparent;--sky:#071029;--sky2:#17365f;--sky3:#4d8583;--glow:#f2b978;--ridge:#2c5a63;--far:#2d6a4a;--mid:#2f7740;--field1:#3f8a42;--field2:#587f35;--furrow:#79974a;--near:#225a31;--tree:#163f29;--treelit:#2b6238;--wall:#d8d2bd;--roof:#6d3a2e;--window:#ffd36e;--grass:#4f8f47;--ground:#123320;--ink:#f4f3e9;--mute:#b7cbb9;--rule:rgba(244,243,233,.24);--gold:#ecd36b;--ongold:#1d2410;--cold:#8fc3e8;min-height:100vh;background:var(--ground);color:var(--ink);font:16px/1.5 'Golos Text',system-ui,sans-serif;color-scheme:dark}
 .k.light{--sky:#5f9fdb;--sky2:#a8d0ee;--sky3:#e6f1ea;--glow:#fff0bd;--ridge:#9dbfc0;--far:#9cc27c;--mid:#83b455;--field1:#a6cc62;--field2:#d9c563;--furrow:#b9a348;--near:#659b40;--tree:#3f7338;--treelit:#649a4a;--wall:#fbf6e8;--roof:#b0533b;--window:#5d7f91;--grass:#4f8a34;--ground:#f3f5ea;--ink:#14261a;--mute:#47594b;--rule:rgba(20,38,26,.22);--gold:#2f5d27;--ongold:#fff;--cold:#2b6f9e;color-scheme:light}

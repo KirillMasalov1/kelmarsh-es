@@ -106,6 +106,10 @@ class EngineTests(unittest.TestCase):
         values = {fact.key: fact.value for fact in memory.facts}
         self.assertEqual(values['F05.union_seconds'], 1800)
         self.assertEqual(values['F04.unknown_ends'], 1)
+        report = explain(Analysis(self.request, (SOURCE,), memory))
+        self.assertTrue(any('Подтверждённый Stop' in line and 'LOSS.R02' in line
+                            and 'критерий' in line for line in report.explanations))
+        self.assertFalse(any('Причина подтверждена' in item.text for item in report.findings))
 
     def test_cycle_and_missing_route(self) -> None:
         """Остановить повторную зависимость и продолжить независимую ветвь."""
@@ -132,7 +136,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(tuple(outcome.check for outcome in report.outcomes), checks)
         self.assertEqual(report.outcomes[0].status, 'resolved')
         gap = infer((Check('F14', self.request.scope),), self.catalog, self.read)
-        self.assertEqual(gap.outcomes[0].status, 'insufficient')
+        self.assertEqual(gap.outcomes[0].status, 'partial')
 
         def absent(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
             return tuple(replace(fact, value=None, quality=Quality.NOT_LOADED, sources=())
@@ -140,6 +144,52 @@ class EngineTests(unittest.TestCase):
 
         memory = infer((Check('F02', self.request.scope),), self.catalog, absent)
         self.assertEqual([outcome.status for outcome in memory.outcomes], ['insufficient'])
+
+    def test_journal_answers(self) -> None:
+        """Отличить пустой журнал от отсутствия Stop среди записей."""
+        checks = tuple(Check(goal, self.request.scope) for goal in ('F04', 'F05', 'F08'))
+        empty = infer(checks, self.catalog, self.read, events=lambda scope: ())
+        self.assertEqual([item.status for item in empty.outcomes], ['insufficient'] * 3)
+        rows = ((Event('1', START, PERIOD.end, 'Info', None, None), SOURCE),)
+        memory = infer(checks, self.catalog, self.read, events=lambda scope: rows)
+        self.assertEqual([item.status for item in memory.outcomes], ['partial'] * 3)
+        values = {fact.key: fact.value for fact in memory.facts}
+        self.assertEqual(values['F05.union_seconds'], 0)
+        self.assertEqual(values['F08.repeated_types'], 0)
+        self.assertFalse(any('Нет данных для F14' in item.text for item in memory.findings))
+
+    def test_zero_deficit(self) -> None:
+        """Пропуск мешает исключить отклонения за весь период."""
+        def equal_power(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            return tuple(replace(fact, value=60, quality=Quality.VALID)
+                         if complete or fact.value is not None else fact
+                         for fact in self.read(metrics))
+
+        for complete in (True, False):
+            check = Check('F07', self.request.scope)
+            outcome = infer((check,), self.catalog, equal_power).outcomes[0]
+            self.assertEqual(outcome.cause, 'no_deviation' if complete else 'unconfirmed')
+            if not complete:
+                self.assertEqual(outcome.status, 'partial')
+
+    def test_alignment(self) -> None:
+        """Запас в одну метку обязателен, пересечения не удваивают счётчик."""
+        def stopped(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            values = {'power_kw': 0, 'potential_kw': 60, 'lost_kwh': 10,
+                      'downtime_kwh': 10, 'performance_kwh': 0, 'curtailment_kwh': 0}
+            return tuple(replace(fact, value=values.get(fact.key.split('.')[-1], 60),
+                                 quality=Quality.VALID) for fact in self.read(metrics))
+
+        for start, expected in [(START - STEP, 3), (START, 2), (PERIOD.end, 0)]:
+            event = Event('1', start, PERIOD.end, 'Stop', None, None)
+            rows = ((event, SOURCE), (event, SOURCE), (event._replace(end=None), SOURCE))
+            checks = tuple(Check(goal, self.request.scope) for goal in ('F02', 'F07'))
+            memory = infer(checks, self.catalog, stopped, events=lambda scope: rows)
+            values = {fact.key: fact.value for fact in memory.facts}
+            for outcome in memory.outcomes:
+                self.assertEqual(values[outcome.check.goal + '.stop_intervals'], expected)
+                self.assertEqual(outcome.cause, 'supported' if expected else 'unconfirmed')
+            explain(Analysis(self.request, (SOURCE,), memory))
 
     def test_limit(self) -> None:
         """Повтор не исчерпывает лимит, новая проверка сверх лимита отклоняется."""
@@ -297,6 +347,9 @@ class EngineTests(unittest.TestCase):
         memory = infer(checks, modified, complete)
         self.assertTrue(any('Пропущены' in decision.reason for decision in memory.decisions))
         self.assertNotIn('F05', {check.goal for check in memory.completed})
+        report = explain(Analysis(self.request, (SOURCE,), memory))
+        self.assertTrue(any('Причина подтверждена' in line and 'F02.downtime_recorded' in line
+                            and 'LOSS.R02' in line for line in report.explanations))
         regular = infer(checks, self.catalog, complete)
         self.assertIn('F05', {check.goal for check in regular.completed})
         self.assertTrue(any('Причина не доказана' in item.text for item in regular.findings))

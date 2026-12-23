@@ -20,6 +20,7 @@ class Status(StrEnum):
     WAITING = 'waiting'
     RUNNING = 'running'
     RESOLVED = 'resolved'
+    PARTIAL = 'partial'
     INSUFFICIENT = 'insufficient'
     CONFLICT = 'conflict'
     EXHAUSTED = 'exhausted'
@@ -38,12 +39,15 @@ class Result:
     """Накопленные результаты и запросы уточнений одной проверки."""
 
     available: set[str] = field(default_factory=set)
-    confirmed: set[str] = field(default_factory=set)
+    confirmed: dict[str, Fact] = field(default_factory=dict)
+    evidence: dict[str, list[str]] = field(default_factory=dict)
     support: set[str] = field(default_factory=set)
     against: set[str] = field(default_factory=set)
     follow_up: dict[Check, None] = field(default_factory=dict)
     conflict: bool = False
     limited: bool = False
+    aligned: bool = False
+    no_deviation: bool = False
 
 
 class WorkingMemory:
@@ -76,8 +80,8 @@ class WorkingMemory:
             self.facts[fact.id] = fact
             if fact.value is not None and fact.quality in (Quality.VALID, Quality.PARTIAL):
                 self.current.available.add(fact.key)
-                if fact.value is True:
-                    self.current.confirmed.add(fact.key)
+                if fact.value is True and fact.quality == Quality.VALID:
+                    self.current.confirmed.setdefault(fact.key, fact)
 
     def record(self, check: Check, reason: str, facts: tuple[Fact, ...] = (),
                children: tuple[Check, ...] = (), *, limitation: bool = False) -> None:
@@ -123,9 +127,9 @@ class WorkingMemory:
             self.outcome_counts[outcome_key] += 1
             first_occurrence = self.outcome_counts[outcome_key] == 1
             if evaluation.facts:
-                self.current.confirmed.update(
-                    fact.key for fact in evaluation.facts if fact.value is True
-                )
+                for fact in evaluation.facts:
+                    if fact.value is True and fact.quality == Quality.VALID and first_occurrence:
+                        self.current.confirmed.setdefault(fact.key, fact)
                 self.current.available.update(fact.key for fact in evaluation.facts)
                 window_memory = Memory((*window_memory.facts, *evaluation.facts), (), (), ())
 
@@ -142,6 +146,7 @@ class WorkingMemory:
                     self.current.against.add(statement.hypothesis)
                 if first_occurrence:
                     evidence_by_hypothesis[statement.hypothesis].append(statement.decision_id)
+                    self.current.evidence.setdefault(statement.hypothesis, []).append(decision.id)
 
             if not first_occurrence:
                 if evaluation.facts:

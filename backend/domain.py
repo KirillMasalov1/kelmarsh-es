@@ -200,13 +200,15 @@ class Evaluation:
 class Outcome:
     """Итог одного запрошенного вопроса.
 
-    resolved — проверка дала ответ, insufficient — не хватает данных,
+    resolved — ответ получен, partial — часть ответа ограничена,
+    insufficient — не хватает данных,
     conflict — основания противоречат друг другу, exhausted — проверки
     пройдены, но причина не доказана. Ограничения возможны при любом итоге.
     """
 
     check: Check
-    status: Literal['resolved', 'insufficient', 'conflict', 'exhausted']
+    status: Literal['resolved', 'partial', 'insufficient', 'conflict', 'exhausted']
+    cause: Literal['confirmed', 'supported', 'unconfirmed', 'conflict', 'no_deviation', None] = None
 
 
 @dataclass(frozen=True, slots=True)

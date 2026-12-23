@@ -54,7 +54,8 @@ export interface Option {
 
 export interface Outcome {
   readonly check: Check;
-  readonly status: "resolved" | "insufficient" | "conflict" | "exhausted";
+  readonly status: "resolved" | "partial" | "insufficient" | "conflict" | "exhausted";
+  readonly cause: "confirmed" | "supported" | "unconfirmed" | "conflict" | "no_deviation" | null;
 }
 
 export interface Period {

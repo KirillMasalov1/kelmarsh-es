@@ -1,9 +1,11 @@
 /* Русские подписи для ключей из API. */
 
-export const STATUS = { resolved: 'ответ получен', insufficient: 'данных недостаточно', conflict: 'основания противоречат', exhausted: 'причина не доказана' };
+export const STATUS = { resolved: 'ответ получен', partial: 'получен частичный ответ', insufficient: 'не хватает исходных данных для ответа', conflict: 'основания противоречат', exhausted: 'расчёт выполнен, причина не установлена' };
 export const KIND = { observation: 'наблюдение', hypothesis: 'гипотеза', recommendation: 'рекомендация', limitation: 'ограничение' };
 export const QUALITY = { valid: 'пригодно', partial: 'частично', missing: 'пропуск', not_loaded: 'не загружено', suspect: 'сомнительно' };
 export const LABEL = {
+  'F02.deviations': 'Интервалов с недовыработкой', 'F02.stop_intervals': 'Из них согласуются с простоем',
+  'F07.deviations': 'Проверено интервалов отставания', 'F07.stop_intervals': 'Отставание при закрытом Stop',
   'F01.capacity_factor': 'КИУМ', 'F01.expected': 'Ожидалось интервалов', 'F01.observed_mwh': 'Выработка', 'F01.present': 'Интервалов с данными',
   'F02.positive_kwh': 'Недовыработка', 'F02.negative_kwh': 'Превышение', 'F02.balance_kwh': 'Баланс',
   'F02.largest_signed_residual_kwh': 'Наибольшее расхождение составляющих',
