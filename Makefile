@@ -45,3 +45,10 @@ contracts:
 
 check-contracts:
 	$(PYTHON) -m tools.contracts --check
+
+.PHONY: test-e2e run
+test-e2e: db-up
+	$(PY) -m unittest discover -s tests/e2e -v
+
+run: db-up
+	$(PY) -m uvicorn backend.main:create_app --factory --workers 1
