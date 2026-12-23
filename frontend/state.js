@@ -1,0 +1,108 @@
+/* Состояние одного экрана и порядок запросов. Точка входа интерфейса.
+   Выводы в интерфейсе не вычисляются: показывается то, что вернул API. */
+import { httpClient } from './client.js';
+import { mountScene, showCamera, showSeason, PARK } from './scene.js';
+import { el, renderResult, setTheme } from './views.js';
+
+const DEMO = new URLSearchParams(location.search).has('demo');
+const client = DEMO ? (await import('./demo.js')).demoClient() : httpClient;
+
+const state = { assets: new Map(), options: [], object: null, goal: null, view: { status: 'idle' }, ticket: 0, goalTicket: 0, limit: 20 };
+const $ = (id) => document.getElementById(id);
+const isProblem = (x) => x && !Array.isArray(x) && typeof x.code === 'string' && 'message' in x;
+const scope = () => ({ object_id: state.object, period: { start: $('start').value + 'T00:00:00Z', end: $('end').value + 'T00:00:00Z' } });
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const offline = { code: 'unavailable', message: 'Сервер недоступен. Проверьте, запущен ли backend, и повторите.' };
+
+/* Турбина на пейзаже, которой принадлежит объект: сама или владелец выбранного узла. */
+function turbine() {
+  let asset = state.assets.get(state.object);
+  while (asset && !PARK[asset.id]) asset = state.assets.get(asset.parent);
+  return asset ? asset.id : null;
+}
+
+function render() {
+  $('run').disabled = state.view.status === 'loading';
+  $('sceneBox').classList.toggle('gust', state.view.status === 'loading');
+  renderResult(state, { demo: DEMO, more: () => { state.limit += 20; render(); } });
+}
+
+const periodError = () => (!$('start').value || !$('end').value ? 'Укажите обе даты.' : $('start').value < $('end').value ? '' : 'Начало должно быть раньше конца.');
+function showError(text) { $('formError').textContent = text; $('formError').hidden = !text; }
+function uuid() {                                  // randomUUID нет вне HTTPS и localhost
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16));
+}
+
+/* Смена объекта или периода отменяет ожидание прежнего отчёта и обновляет вопросы. */
+async function contextChanged() {
+  state.ticket += 1; state.view = { status: 'idle' }; render();
+  const ticket = ++state.goalTicket;
+  state.options = []; $('goal').replaceChildren();   // прежние вопросы могут не подходить объекту
+  const error = periodError(); showError(error);
+  if (error || !state.object) return;
+  let options;
+  try { options = await client.goals(scope()); } catch { options = offline; }
+  if (ticket !== state.goalTicket) return;
+  if (isProblem(options)) { showError(options.message); return; }
+  state.options = options;
+  if (state.goal !== 'all' && !options.some((o) => o.id === state.goal)) state.goal = options[0] ? options[0].id : null;
+  if (!options.length) { showError('Для этого объекта вопросов нет.'); return; }
+  $('goal').replaceChildren(...options.map((o) => el('option', { value: o.id }, o.title.toLowerCase())), el('option', { value: 'all' }, 'всё применимое'));
+  $('goal').value = state.goal;
+}
+async function selectObject(id) {
+  state.object = id; $('object').value = id; showCamera(turbine()); await contextChanged();
+}
+
+async function submit(event) {
+  if (event) event.preventDefault();
+  const error = periodError() || (!state.object && 'Выберите оборудование.') || (!$('goal').value && 'Вопросы ещё не загружены.') || '';
+  showError(error); if (error) return;
+  const ticket = ++state.ticket;
+  const goal = $('goal').value;
+  const request = { run_id: uuid(), scope: scope(), mode: goal === 'all' ? 'comprehensive' : 'targeted', goals: goal === 'all' ? [] : [goal] };
+  state.view = { status: 'loading' }; state.limit = 20; render();
+  const began = Date.now();
+  let task;
+  try {
+    try { task = await client.submit(request); }
+    catch { task = await client.retrieve(request.run_id); }   // обрыв связи: сначала спросить по тому же ID
+    while (ticket === state.ticket && !isProblem(task) && (task.status === 'pending' || task.status === 'running')) {
+      await sleep(DEMO ? 500 : 1500);
+      task = await client.retrieve(request.run_id);
+    }
+  } catch { task = offline; }
+  await sleep(Math.max(0, 2200 - (Date.now() - began)));      // дать порыву ветра закончиться
+  if (ticket !== state.ticket) return;                        // ответ устарел
+  if (isProblem(task)) state.view = { status: 'failed', error: task };
+  else if (task.status === 'failed') state.view = { status: 'failed', error: task.error };
+  else state.view = { status: 'ready', report: task.report };
+  render();
+}
+
+async function start() {
+  mountScene(turbine); showSeason(); render();
+  let assets;
+  try { assets = await client.objects(); } catch { assets = offline; }
+  if (isProblem(assets)) { state.view = { status: 'failed', error: assets }; return render(); }
+  state.assets = new Map(assets.map((a) => [a.id, a]));
+  const depth = (a) => (state.assets.has(a.parent) ? 1 + depth(state.assets.get(a.parent)) : 0);
+  $('object').replaceChildren(...assets.map((a) => el('option', { value: a.id }, '\u00a0\u00a0'.repeat(depth(a)) + a.title)));
+  const root = assets.find((a) => a.parent === null).id;
+  for (const b of [$('farm'), $('back')]) b.addEventListener('click', () => selectObject(root));
+  await selectObject(root);
+  if (DEMO) submit();                                         // демо сразу показывает отчёт, как в макете
+}
+
+let saved = null; try { saved = localStorage.getItem('theme'); } catch {}
+setTheme(saved || 'dark');
+$('theme').addEventListener('click', () => setTheme($('app').classList.contains('light') ? 'dark' : 'light'));
+$('form').addEventListener('submit', submit);
+$('start').addEventListener('change', contextChanged);
+$('end').addEventListener('change', contextChanged);
+$('object').addEventListener('change', () => selectObject($('object').value));
+$('goal').addEventListener('change', () => { state.goal = $('goal').value; });
+$('day').addEventListener('input', showSeason);
+for (const b of document.querySelectorAll('[data-tag]')) b.addEventListener('click', () => selectObject(b.dataset.tag));
+start();

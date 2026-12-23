@@ -4,10 +4,12 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from functools import partial
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from knowledge.loader import load_bundle
 from .api import problem_response, router
@@ -16,6 +18,8 @@ from .catalog import Catalog
 from .domain import Problem
 from .postgres_facts import worker_database
 from .tasks import AnalysisQueue, CatalogCache, load_catalog
+
+FRONTEND = Path(__file__).resolve().parents[1] / 'frontend'
 
 
 @asynccontextmanager
@@ -54,4 +58,6 @@ def create_app(queue: AnalysisQueue | None = None, catalog: CatalogCache | None 
     app.state.catalog = catalog or CatalogCache(partial(read_catalog, app))
     app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(router)
+    # Монтируется после маршрутов: /v1 и /docs имеют приоритет перед файлами.
+    app.mount('/', StaticFiles(directory=FRONTEND, html=True))
     return app
