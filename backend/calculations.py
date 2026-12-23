@@ -155,7 +155,7 @@ class Calculation:
             quality = Quality.MISSING if value is None else Quality.VALID
         identity = f'{scope.object_id}:{key}:{scope.period.start.isoformat()}:{context}'
         fact = Fact(identity, scope, key, value, unit, quality, coverage,
-                    (*self.sources, *self.versions), None)
+                    (*self.sources, *self.versions), None, context)
         if keep:
             self.memory.retain(fact)
             if self.limitations:
@@ -548,6 +548,11 @@ def temperature(job: Calculation) -> None:
         fact = job.metric('run_length', len(episode), 'count', scope=scope)
         if job.plan.selection_rule in job.apply(fact):
             accepted.append(episode)
+            job.metric('episode_minutes', (scope.period.end - scope.period.start).total_seconds() / 60,
+                       'min', scope=scope)
+    job.metric('episode_count', len(accepted) if comparable else None, 'count')
+    minutes = sum(len(episode) for episode in accepted) * STEP.total_seconds() / 60
+    job.metric('total_minutes', minutes if comparable else None, 'min')
     job.data.hot_runs[job.scope] = accepted
 
 
@@ -689,7 +694,8 @@ OPERATIONS = {
         repeats, ('closed_starts', 'peak_stops', 'repeated_types'), ('days',), selection=True,
     ),
     'temperature': Operation(
-        temperature, ('comparable_hours', 'run_length'),
+        temperature, ('comparable_hours', 'run_length', 'episode_count', 'episode_minutes',
+                      'total_minutes'),
         ('delta_c', 'load_fraction', 'ambient_band_c', 'minimum_peers'), selection=True,
     ),
     'pressure': Operation(

@@ -1,5 +1,5 @@
 /* Отрисовка отчёта и состояний экрана. Тексты из API вставляются только как текст. */
-import { STATUS, KIND, QUALITY, LABEL, UNIT, CHANNEL } from './labels.js';
+import { GUIDE, STATUS, KIND, QUALITY, LABEL, UNIT, CHANNEL } from './labels.js';
 
 export function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -26,7 +26,6 @@ function title(assets, id) {
   for (let owner = assets.get(asset.parent); owner && owner.parent !== null; owner = assets.get(owner.parent)) parts.unshift(owner.title);
   return parts.length > 1 ? `${parts[0]} · ${parts.at(-1)}` : parts[0];
 }
-const when = (p) => `${p.start.slice(0, 10)} — ${p.end.slice(0, 10)}, UTC`;
 
 const label = (key) => LABEL[key] || CHANNEL[key] || key;
 
@@ -130,13 +129,83 @@ const causeLabels = {
   no_deviation: 'В выбранном периоде отклонений вниз нет.',
 };
 
-function questionResult(outcome, title) {
+const stamp = (value) => value.slice(0, 16).replace('T', ' ');
+function interval(period) {
+  const end = period.end.slice(0, 10) === period.start.slice(0, 10)
+    ? period.end.slice(11, 16) : stamp(period.end);
+  return `${stamp(period.start)} — ${end} UTC`;
+}
+
+function reading(fact) {
+  const quality = fact.quality === 'valid' ? '' : QUALITY[fact.quality];
+  if (fact.value === null) return quality || 'нет данных';
+  const value = fact.key === 'F01.capacity_factor' ? number(fact.value * 100) + ' %'
+    : measure(fact).join(' ').trim();
+  return [value, quality].filter(Boolean).join(' · ');
+}
+
+function questionResult(outcome, heading, report, index, name) {
+  const goal = outcome.check.goal;
+  const [fields, meaning, next] = GUIDE[goal] || ['', '', ''];
+  const keys = fields.split(' ').map(field => goal + '.' + field);
+  const scope = report.request.scope;
+  const rows = new Map();
+  for (const fact of report.metrics) {
+    if (!keys.includes(fact.key)) continue;
+    const { object_id: device, period } = fact.scope;
+    const context = fact.context || '';
+    const id = JSON.stringify([device, period.start, period.end, context, fact.key === 'F09.episode_minutes']);
+    const caption = [device !== scope.object_id && name(device),
+      (period.start !== scope.period.start || period.end !== scope.period.end ||
+       fact.key === 'F09.episode_minutes' || goal === 'F10') && interval(period),
+      context && (goal === 'F03' ? name(context) : label(context))].filter(Boolean).join(' · ');
+    if (!rows.has(id)) rows.set(id, { caption, facts: [] });
+    rows.get(id).facts.push(fact);
+  }
+  // Итоги по машинам должны идти перед разбивкой по кодам, местам и сериям.
+  const primary = row => row.facts.some(fact => fact.key === keys[0]);
+  const lines = [...rows.values()].sort((left, right) => Number(primary(right)) - Number(primary(left)));
+  const visible = ['F03', 'F08', 'F09'].includes(goal)
+    ? Math.max(4, lines.filter(primary).length) : 4;
+  function line({ caption, facts }) {
+    return el('div', { class: 'answer-line' },
+      caption && el('strong', { class: 'answer-caption' }, caption),
+      ...facts.sort((left, right) => keys.indexOf(left.key) - keys.indexOf(right.key))
+        .map(fact => el('span', {}, label(fact.key) + ' ', el('b', {}, reading(fact)),
+          fact.key === 'F14.present' && fact.coverage ? ' · пригодно ' + number(fact.coverage.usable) : null)));
+  }
+  const related = report.findings.filter(item => item.decision_ids.some(id =>
+    index.decisions.get(id)?.check.goal === goal));
   const status = outcome.cause && outcome.status === 'exhausted'
     ? 'расчёт выполнен' : STATUS[outcome.status] || outcome.status;
   const cause = causeLabels[outcome.cause];
-  return el('div', { class: 'question-result' },
-    el('strong', {}, title), el('p', {}, status),
-    cause ? el('p', {}, cause) : null);
+  const noEpisodes = goal === 'F09' && lines.length && lines.every(row =>
+    row.facts.some(fact => fact.key === 'F09.episode_count' && fact.value === 0));
+  let advice = next;
+  if (noEpisodes) advice = 'В сопоставимых интервалах серии не найдены. Проверьте другой период для сравнения.';
+  if (goal === 'F09' && !lines.some(row => row.facts.some(fact =>
+    fact.key === 'F09.comparable_hours' && fact.value > 0))) {
+    advice = 'Проверьте доступность температуры, оборотов и мощности у соседних машин за тот же период.';
+  }
+  const notes = [];
+  for (const kind of ['observation', 'hypothesis', 'limitation', 'recommendation']) {
+    const item = related.find(finding => finding.kind === kind);
+    if (!item) continue;
+    const device = item.scope.object_id;
+    notes.push(el('div', {}, el('p', {}, el('strong', {}, KIND[kind] + ' · '),
+      device !== scope.object_id ? name(device) + ' · ' : '', plain(item.text)),
+      grounds(item, report.explanations[report.findings.indexOf(item)], index)));
+  }
+  return el('article', { class: 'question-result', 'data-goal': goal },
+    el('div', { class: 'answer-title' }, el('h3', {}, heading), el('span', {}, status)),
+    cause && el('p', {}, cause),
+    ...lines.slice(0, visible).map(line),
+    lines.length > visible && lazy('Ещё строк · ' + (lines.length - visible), '', () => lines.slice(visible).map(line)),
+    !lines.length && el('p', {}, 'Для этого вопроса нет числового итога за выбранный период.'),
+    meaning && el('p', { class: 'meaning' }, meaning),
+    ...notes,
+    related.length > notes.length && el('p', { class: 'meaning' }, 'Здесь показан первый пример каждого типа. Все выводы и основания приведены ниже.'),
+    advice && el('p', { class: 'advice' }, el('strong', {}, 'Что проверить дальше · '), advice));
 }
 
 function reportView(report, state, { demo, more }) {
@@ -144,17 +213,17 @@ function reportView(report, state, { demo, more }) {
   const s = report.request.scope;
   const goalTitle = (id) => (state.options.find((o) => o.id === id) || { title: id }).title;
   const name = (id) => title(state.assets, id);
-  const short = report.metrics.find((f) => f.key === 'F02.positive_kwh' && f.scope.object_id === s.object_id && f.value !== null);
-  const heading = short ? `${name(s.object_id)}: недовыработка ${number(short.value / 1000)} МВт·ч` : name(s.object_id);
+  const heading = 'Экспертное заключение · ' + name(s.object_id);
   const list = report.findings.map((finding, i) => ({ finding, text: report.explanations[i] }));
   return [el('div', { class: 'rise report' },
-    el('section', {}, el('h2', { class: 'head' }, heading), el('p', { style: 'color:var(--mute)' }, when(s.period)),
-      ...report.outcomes.map((o) => questionResult(o, goalTitle(o.check.goal)))),
-    metricsView(report, state.assets, demo),
-    el('section', {}, el('h2', { class: 'sub' }, 'Что нашлось'),
+    el('section', {}, el('h2', { class: 'head' }, heading), el('p', { style: 'color:var(--mute)' }, interval(s.period) + ' · конец периода не включён'),
+      ...report.outcomes.map((o) => questionResult(o, goalTitle(o.check.goal), report, index, name))),
+    lazy('Все показатели и покрытие данных', '', () => [metricsView(report, state.assets, demo)]),
+    el('section', {}, el('h2', { class: 'sub' }, 'Все выводы и основания'),
       list.length ? null : el('p', { class: 'line' }, 'Проверки завершены без заключений. Это не подтверждает исправность.'),
       ...list.slice(0, state.limit).map(({ finding, text }) => el('article', { class: 'finding' },
-        el('div', { class: 'who' }, el('div', {}, name(finding.scope.object_id)), el('div', {}, KIND[finding.kind] || finding.kind)),
+        el('div', { class: 'who' }, el('div', {}, name(finding.scope.object_id)), el('div', {}, KIND[finding.kind] || finding.kind),
+          el('div', {}, interval(finding.scope.period))),
         el('div', { class: 'body' }, el('p', { style: 'font-size:18px' }, plain(finding.text)),
           grounds(finding, text, index)))),
       list.length > state.limit ? el('button', { type: 'button', class: 'link', onclick: more }, `Показать ещё (${list.length - state.limit})`) : null,

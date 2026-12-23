@@ -38,6 +38,7 @@ export interface Fact {
   readonly coverage: Coverage | null;
   readonly sources: ReadonlyArray<Source>;
   readonly derived_by: string | null;
+  readonly context: string;
 }
 
 export interface Finding {

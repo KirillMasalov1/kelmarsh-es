@@ -85,3 +85,13 @@ summary.link{display:inline-block;line-height:44px}
 .whip-control:hover .grip, .whip-control.dragging .grip {
   filter:drop-shadow(0 0 5px #ffd9a3);
 }
+
+.answer-title,.answer-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 24px}
+.answer-title h3{margin:0;font-size:22px;line-height:1.2}
+.answer-title span,.answer-line b{color:var(--gold)}
+.answer-line{border-bottom:1px solid var(--rule);padding:10px 0;line-height:1.4}
+.answer-caption{flex-basis:100%}
+.question-result{overflow-wrap:anywhere;margin:26px 0}
+.question-result .meaning{color:var(--mute);margin:12px 0}
+.question-result .advice{margin-top:14px}
+@media(max-width:600px){.answer-line span{flex-basis:100%}.question-result{padding-right:0}}

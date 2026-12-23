@@ -152,6 +152,7 @@ class Fact:
     coverage: Coverage | None
     sources: tuple[Source, ...]
     derived_by: str | None
+    context: str = ''
 
 
 @dataclass(frozen=True, slots=True)

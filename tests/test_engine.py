@@ -172,6 +172,30 @@ class EngineTests(unittest.TestCase):
             if not complete:
                 self.assertEqual(outcome.status, 'partial')
 
+    def test_temperature_report(self) -> None:
+        """Отличать принятую серию от короткого нагрева и отсутствия аналогов."""
+        fleet = build_catalog(load_bundle(), tuple(turbine(str(i)) for i in range(1, 5)))
+
+        def samples(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            scope = metrics[0].scope
+            keys = [metric.key for metric in metrics]
+            rows = []
+            for index in range(3):
+                hot = scope.object_id == '1' and index < length
+                values = [10 if hot and key.endswith('.oil_c') else 1 for key in keys]
+                rows.append((scope.object_id, START + index * STEP, *values))
+            return window_facts(scope, keys, rows, {key: {2022: SOURCE} for key in keys})
+
+        request = replace(self.request, goals=('F09',))
+        for assets, length, expected in ((fleet, 3, 1), (fleet, 2, 0), (self.catalog, 3, None)):
+            memory = infer((Check('F09', request.scope),), assets, samples)
+            report = explain(Analysis(request, (SOURCE,), memory))
+            values = {fact.key: fact.value for fact in report.metrics}
+            self.assertEqual(values['F09.episode_count'], expected)
+            self.assertEqual(values['F09.total_minutes'], None if expected is None else 30 * expected)
+            self.assertEqual(values.get('F09.episode_minutes'), 30 if expected else None)
+            self.assertTrue(any(fact.context for fact in report.metrics if fact.key == 'F14.present'))
+
     def test_alignment(self) -> None:
         """Запас в одну метку обязателен, пересечения не удваивают счётчик."""
         def stopped(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
