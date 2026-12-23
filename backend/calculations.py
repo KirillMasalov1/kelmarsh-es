@@ -219,9 +219,11 @@ def coverage_check(job: Calculation) -> None:
             job.metric('journal_records', len(entries), 'count')
         return
 
+    found = 0
     for key, channel in job.read(job.device, job.channels).items():
         job.sources = dict.fromkeys(source for group in channel.origins.values() for source in group)
         coverage = channel.coverage()
+        found += coverage.present
         longest_gap = current_gap = 0
         for quality in channel.quality:
             current_gap = 0 if quality == Quality.VALID else current_gap + 1
@@ -241,6 +243,8 @@ def coverage_check(job: Calculation) -> None:
         effect = job.limitations.get(f'channel.{key}', 'ограничена проверка канала')
         job.memory.record(job.check, f'{key}, {details}, {effect}.', (present, expected),
                           limitation=True)
+    # Подсчёт «0 значений из N» сам по себе не даёт ответа о качестве данных.
+    job.memory.current.empty = not found
 
 
 def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:

@@ -48,6 +48,7 @@ class Result:
     limited: bool = False
     aligned: bool = False
     no_deviation: bool = False
+    empty: bool = False
 
 
 class WorkingMemory:

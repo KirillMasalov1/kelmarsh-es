@@ -126,6 +126,35 @@ class EngineTests(unittest.TestCase):
         self.assertFalse([item for item in memory.findings if 'Основная часть' in item.text
                           and 'Недостаточно' in item.text])
 
+    def test_journal_only_quality(self) -> None:
+        """Проверка одного журнала не требует каналов, которые для неё не запрашивали."""
+        rows = ((Event('1', START, START + STEP, 'Stop', None, None), SOURCE),)
+        check = Check('F04', self.request.scope)
+        # Найденные записи дают частичную хронологию: полнота журнала неизвестна.
+        for name, journal, status in (('есть записи', rows, 'partial'),
+                                      ('пустой журнал', (), 'insufficient')):
+            with self.subTest(name):
+                memory = infer((check,), self.catalog, self.read, events=lambda scope: journal)
+                texts = [finding.text for finding in memory.findings]
+                self.assertFalse([text for text in texts if 'F14.expected' in text], texts)
+                self.assertTrue(texts)
+                self.assertEqual(memory.outcomes[0].status, status)
+
+        # Соседний случай: каналы запрошены, но значений нет.
+        def absent(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            return tuple(replace(fact, value=None, quality=Quality.NOT_LOADED, sources=())
+                         for fact in self.read(metrics))
+
+        memory = infer((Check('F14', self.request.scope),), self.catalog, absent)
+        self.assertEqual(memory.outcomes[0].status, 'insufficient')
+
+        # Значения есть хотя бы по одному каналу: проверка даёт ответ.
+        def single(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            return (*self.read(metrics[:1]), *absent(metrics[1:]))
+
+        memory = infer((Check('F14', self.request.scope),), self.catalog, single)
+        self.assertNotEqual(memory.outcomes[0].status, 'insufficient')
+
     def test_cycle_and_missing_route(self) -> None:
         """Остановить повторную зависимость и продолжить независимую ветвь."""
         bundle = self.catalog.bundle

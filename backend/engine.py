@@ -263,6 +263,9 @@ class _Search:
         if result.conflict:
             self.memory.record(check, 'Сохраняются противоречивые основания.', limitation=True)
             return Status.CONFLICT
+        if result.empty:
+            self.memory.record(check, f'{check.goal}. Нет значений ни по одному каналу.', limitation=True)
+            return Status.INSUFFICIENT
         if not sufficient:
             missing = ', '.join(sorted(required - result.available))
             self.memory.record(check, f'{check.goal}. Нет данных для {missing}.', limitation=True)
