@@ -205,11 +205,14 @@ class Outcome:
     insufficient — не хватает данных,
     conflict — основания противоречат друг другу, exhausted — проверки
     пройдены, но причина не доказана. Ограничения возможны при любом итоге.
+    answer — готовый ответ: первая строка отвечает на вопрос, остальные уточняют.
+    Пустой answer означает, что для цели ответ словами не составляется.
     """
 
     check: Check
     status: Literal['resolved', 'partial', 'insufficient', 'conflict', 'exhausted']
     cause: Literal['confirmed', 'supported', 'unconfirmed', 'conflict', 'no_deviation', None] = None
+    answer: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,5 +1,5 @@
 /* Отрисовка отчёта и состояний экрана. Тексты из API вставляются только как текст. */
-import { GUIDE, STATUS, KIND, QUALITY, LABEL, UNIT, CHANNEL } from './labels.js';
+import { FIELDS, STATUS, KIND, QUALITY, LABEL, UNIT, CHANNEL } from './labels.js';
 
 export function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -11,11 +11,18 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 const number = (v) => (typeof v === 'number' ? v.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) : String(v));
+function duration(seconds) {
+  if (seconds < 60) return number(seconds) + ' с';
+  const minutes = Math.round(seconds / 60);
+  return [[Math.floor(minutes / 1440), 'сут'], [Math.floor(minutes / 60) % 24, 'ч'], [minutes % 60, 'мин']]
+    .filter(([value]) => value).map(([value, unit]) => value + ' ' + unit).join(' ');
+}
 function measure(fact) {                           // пропуск не равен нулю
   if (fact.value === null) return ['—', ''];
   if (typeof fact.value === 'boolean') return [fact.value ? 'да' : 'нет', ''];
   if (fact.unit === 'UTC') return [String(fact.value).slice(0, 16).replace('T', ' '), 'UTC'];
-  if (fact.unit === 'kWh' && Math.abs(fact.value) >= 10000) return [number(fact.value / 1000), 'МВт·ч'];
+  if (fact.unit === 's') return [duration(fact.value), ''];
+  if (fact.unit === 'kWh' && Math.abs(fact.value) >= 1000) return [number(fact.value / 1000), 'МВт·ч'];
   return [number(fact.value), UNIT[fact.unit] ?? fact.unit ?? ''];
 }
 /* Узел называется вместе с устройством: «Kelmarsh 1 · Редуктор». */
@@ -28,6 +35,9 @@ function title(assets, id) {
 }
 
 const label = (key) => LABEL[key] || CHANNEL[key] || key;
+
+/* В ответе сервер называет каналы ключами, подписи хранит клиент. */
+const named = (text) => text.replace(/\b[a-z]+_measurements\.[a-z0-9_]+/g, label);
 
 /* Убрать из текста API служебные обозначения. Полный текст остаётся в технических подробностях. */
 function plain(text) {
@@ -121,12 +131,12 @@ function metricsView(report, assets, demo) {
   return el('section', {}, ...rows);
 }
 
-const causeLabels = {
+/* Оговорка о причине нужна только там, где сервер её искал. */
+const CAUSE = {
   confirmed: 'Причина подтверждена по критерию проверки.',
-  supported: 'Для части измерений есть свидетельства в пользу остановки. Подробности ниже.',
-  unconfirmed: 'Причину установить не удалось.',
-  conflict: 'Свидетельства о причине расходятся.',
-  no_deviation: 'В выбранном периоде отклонений вниз нет.',
+  supported: 'Это распределение по признакам. Саму причину данные не доказывают.',
+  unconfirmed: 'Причину по этим данным установить нельзя.',
+  conflict: 'Данные о причине противоречат друг другу.',
 };
 
 const stamp = (value) => value.slice(0, 16).replace('T', ' ');
@@ -139,7 +149,7 @@ function interval(period) {
 function reading(fact) {
   const quality = fact.quality === 'valid' ? '' : QUALITY[fact.quality];
   if (fact.value === null) return quality || 'нет данных';
-  const value = fact.key === 'F01.capacity_factor' ? number(fact.value * 100) + ' %'
+  const value = ['F01.capacity_factor', 'F10.pressure_change'].includes(fact.key) ? number(fact.value * 100) + ' %'
     : measure(fact).join(' ').trim();
   return [value, quality].filter(Boolean).join(' · ');
 }
@@ -161,10 +171,34 @@ function monthly(report, name) {
     })))));
 }
 
-function questionResult(outcome, heading, report, index, name) {
-  const goal = outcome.check.goal;
-  const [fields, meaning, next] = GUIDE[goal] || ['', '', ''];
-  const keys = fields.split(' ').map(field => goal + '.' + field);
+/* Название вопроса в «кавычках» становится кнопкой, если вопрос доступен для этого объекта. */
+function linked(text, state, ask) {
+  return text.split(/(«[^»]+»)/).map((part) => {
+    const option = part.startsWith('«') && state.options.find((o) => o.title === part.slice(1, -1));
+    return option ? el('button', { type: 'button', class: 'link inline', onclick: () => ask(option.id) }, option.title) : part;
+  });
+}
+
+/* Советы сработавших правил без повторов. Совет по всему периоду важнее совета по одному интервалу. */
+function advices(related, index) {
+  const unique = new Map();
+  for (const item of related) {
+    if (item.kind !== 'recommendation') continue;
+    const context = index.facts.get(index.decisions.get(item.decision_ids[0])?.evidence[0])?.context;
+    const text = plain(context && item.text.startsWith(context + '. ') ? item.text.slice(context.length + 2) : item.text);
+    const span = Date.parse(item.scope.period.end) - Date.parse(item.scope.period.start);
+    const known = unique.get(text) || { text, span: 0, devices: new Set() };
+    known.span = Math.max(known.span, span);
+    known.devices.add(item.scope.object_id);
+    unique.set(text, known);
+  }
+  const widest = Math.max(0, ...[...unique.values()].map((item) => item.span));
+  return [...unique.values()].filter((item) => item.span === widest).slice(0, 3);
+}
+
+/* Показатели вопроса построчно: по машине, периоду и контексту сравнения. */
+function figures(goal, report, name) {
+  const keys = (FIELDS[goal] || '').split(' ').map((field) => goal + '.' + field);
   const scope = report.request.scope;
   const rows = new Map();
   for (const fact of report.metrics) {
@@ -179,74 +213,52 @@ function questionResult(outcome, heading, report, index, name) {
     if (!rows.has(id)) rows.set(id, { caption, facts: [] });
     rows.get(id).facts.push(fact);
   }
-  // Итоги по машинам должны идти перед разбивкой по кодам, местам и сериям.
-  const primary = row => row.facts.some(fact => fact.key === keys[0]);
-  const lines = [...rows.values()].sort((left, right) => Number(primary(right)) - Number(primary(left)));
-  const visible = ['F03', 'F08', 'F09'].includes(goal)
-    ? Math.max(4, lines.filter(primary).length) : 4;
-  function line({ caption, facts }) {
-    return el('div', { class: 'answer-line' },
+  // Итоги по машинам идут перед разбивкой по кодам, местам и сериям.
+  const primary = (row) => row.facts.some((fact) => fact.key === keys[0]);
+  return [...rows.values()].sort((left, right) => Number(primary(right)) - Number(primary(left)))
+    .map(({ caption, facts }) => el('div', { class: 'answer-line' },
       caption && el('strong', { class: 'answer-caption' }, caption),
       ...facts.sort((left, right) => keys.indexOf(left.key) - keys.indexOf(right.key))
-        .map(fact => el('span', {}, label(fact.key) + ' ', el('b', {}, reading(fact)),
-          fact.key === 'F14.present' && fact.coverage ? ' · пригодно ' + number(fact.coverage.usable) : null)));
-  }
-  const bars = goal === 'F01' ? monthly(report, name) : null;
-  const related = report.findings.filter(item => item.decision_ids.some(id =>
-    index.decisions.get(id)?.check.goal === goal));
-  // Вывод за весь период важнее совета по отдельному десятиминутному интервалу.
-  const span = (item) => Date.parse(item.scope.period.end) - Date.parse(item.scope.period.start);
-  const ranked = [...related].sort((left, right) => span(right) - span(left));
-  const status = outcome.cause && outcome.status === 'exhausted'
-    ? 'расчёт выполнен' : STATUS[outcome.status] || outcome.status;
-  const cause = causeLabels[outcome.cause];
-  const noEpisodes = goal === 'F09' && lines.length && lines.every(row =>
-    row.facts.some(fact => fact.key === 'F09.episode_count' && fact.value === 0));
-  let advice = next;
-  if (noEpisodes) advice = 'В сопоставимых интервалах серии не найдены. Проверьте другой период для сравнения.';
-  if (goal === 'F09' && !lines.some(row => row.facts.some(fact =>
-    fact.key === 'F09.comparable_hours' && fact.value > 0))) {
-    advice = 'Проверьте доступность температуры, оборотов и мощности у соседних машин за тот же период.';
-  }
-  // Наблюдение и ограничение — первый пример, объяснения и действия — все разные тексты.
-  const notes = [];
-  let recommended = false;
-  for (const [kind, limit] of [['observation', 1], ['hypothesis', 3], ['recommendation', 3], ['limitation', 1]]) {
-    const unique = new Map();
-    for (const item of ranked) {
-      if (item.kind !== kind) continue;
-      const text = plain(item.text);
-      if (!unique.has(text)) unique.set(text, { item, devices: new Set() });
-      unique.get(text).devices.add(item.scope.object_id);
-    }
-    for (const [text, { item, devices }] of [...unique].slice(0, limit)) {
-      const others = [...devices].filter((device) => device !== scope.object_id).map(name);
-      const title = kind === 'recommendation' ? 'что сделать' : kind === 'hypothesis' ? 'почему так может быть' : KIND[kind];
-      recommended ||= kind === 'recommendation';
-      notes.push(el('div', { class: kind === 'recommendation' ? 'advice' : '' }, el('p', {}, el('strong', {}, title + ' · '),
-        others.length ? others.join(', ') + ' · ' : '', text),
-        grounds(item, report.explanations[report.findings.indexOf(item)], index)));
-    }
-  }
-  return el('article', { class: 'question-result', 'data-goal': goal },
-    el('div', { class: 'answer-title' }, el('h3', {}, heading), el('span', {}, status)),
-    cause && el('p', {}, cause),
-    ...(bars ? [bars, lazy('Цифрами · строк ' + lines.length, '', () => lines.map(line))] : [
-      ...lines.slice(0, visible).map(line),
-      lines.length > visible && lazy('Ещё строк · ' + (lines.length - visible), '', () => lines.slice(visible).map(line))]),
-    !lines.length && el('p', {}, 'Для этого вопроса нет числового итога за выбранный период.'),
-    meaning && el('p', { class: 'meaning' }, meaning),
-    ...notes,
-    related.length > notes.length && el('p', { class: 'meaning' }, 'Здесь показана часть выводов. Все выводы и основания приведены ниже.'),
-    advice && !recommended && el('p', { class: 'advice' }, el('strong', {}, 'Что проверить дальше · '), advice));
+        .map((fact) => el('span', {}, label(fact.key) + ' ', el('b', {}, reading(fact)),
+          fact.key === 'F14.present' && fact.coverage ? ' · пригодно ' + number(fact.coverage.usable) : null))));
 }
 
-function reportView(report, state, { demo, more }) {
+/* Ответ словами приходит с сервера. Ниже — график, совет и свёрнутые цифры с основаниями. */
+function questionResult(outcome, heading, report, index, name, links) {
+  const goal = outcome.check.goal;
+  const [lead, ...details] = outcome.answer || [];
+  const lines = figures(goal, report, name);
+  const related = report.findings.filter((item) => item.decision_ids.some((id) =>
+    index.decisions.get(id)?.check.goal === goal));
+  const seen = new Set();
+  const proofs = related.filter((item) => {
+    const text = item.scope.object_id + plain(item.text);
+    return item.kind !== 'recommendation' && !seen.has(text) && seen.add(text);
+  });
+  const status = ['partial', 'insufficient', 'conflict'].includes(outcome.status) && STATUS[outcome.status];
+  return el('article', { class: 'question-result', 'data-goal': goal },
+    el('div', { class: 'answer-title' }, el('h3', {}, heading), status && el('span', {}, status)),
+    lead ? el('p', { class: 'answer-lead' }, named(lead)) : !lines.length && el('p', {}, 'Ответа за выбранный период нет.'),
+    details.length ? el('ul', { class: 'answer-details' }, ...details.map((text) => el('li', {}, named(text)))) : null,
+    goal === 'F01' ? monthly(report, name) : null,
+    ...(lead ? [] : lines),
+    CAUSE[outcome.cause] && el('p', { class: 'meaning' }, CAUSE[outcome.cause]),
+    ...advices(related, index).map(({ text, devices }) => {
+      const others = [...devices].filter((device) => device !== report.request.scope.object_id).map(name);
+      return el('p', { class: 'advice' }, el('b', {}, others.length ? `Что сделать (${others.join(', ')}). ` : 'Что сделать. '), ...links(text));
+    }),
+    lead && lines.length ? lazy('Показатели', '', () => lines) : null,
+    proofs.length ? lazy('Почему такой вывод', '', () => proofs.slice(0, 20).map((item) => el('div', { class: 'proof' },
+      el('p', {}, item.scope.object_id === report.request.scope.object_id ? '' : name(item.scope.object_id) + ': ', plain(item.text)),
+      grounds(item, report.explanations[report.findings.indexOf(item)], index)))) : null);
+}
+
+function reportView(report, state, { demo, more, ask }) {
   const index = { facts: new Map(report.metrics.map((f) => [f.id, f])), decisions: new Map(report.decisions.map((d) => [d.id, d])) };
   const s = report.request.scope;
   const goalTitle = (id) => (state.options.find((o) => o.id === id) || { title: id }).title;
   const name = (id) => title(state.assets, id);
-  const heading = 'Экспертное заключение · ' + name(s.object_id);
+  const heading = name(s.object_id);
   // Одинаковое действие повторяется для каждого эпизода — в списке оставляем его один раз.
   const advised = new Set();
   const list = report.findings.map((finding, i) => ({ finding, text: report.explanations[i] })).filter(({ finding }) => {
@@ -255,10 +267,12 @@ function reportView(report, state, { demo, more }) {
     return !advised.has(key) && advised.add(key);
   });
   return [el('div', { class: 'rise report' },
-    el('section', {}, el('h2', { class: 'head' }, heading), el('p', { style: 'color:var(--mute)' }, interval(s.period) + ' · конец периода не включён'),
-      ...report.outcomes.map((o) => questionResult(o, goalTitle(o.check.goal), report, index, name))),
-    lazy('Все показатели и покрытие данных', '', () => [metricsView(report, state.assets, demo)]),
-    el('section', {}, el('h2', { class: 'sub' }, 'Все выводы и основания'),
+    el('section', {}, el('h2', { class: 'head' }, heading), el('p', { style: 'color:var(--mute)' }, interval(s.period)),
+      ...report.outcomes.map((o) => questionResult(o, goalTitle(o.check.goal), report, index, name,
+        (text) => linked(text, state, ask)))),
+    el('details', state.limit > 20 ? { class: 'audit', open: '' } : { class: 'audit' },
+      el('summary', { class: 'link' }, 'Полный протокол проверки'),
+      lazy('Все показатели и покрытие данных', '', () => [metricsView(report, state.assets, demo)]),
       list.length ? null : el('p', { class: 'line' }, 'Проверки завершены без заключений. Это не подтверждает исправность.'),
       ...list.slice(0, state.limit).map(({ finding, text }) => el('article', { class: 'finding' },
         el('div', { class: 'who' }, el('div', {}, name(finding.scope.object_id)), el('div', {}, KIND[finding.kind] || finding.kind),
@@ -270,12 +284,19 @@ function reportView(report, state, { demo, more }) {
         el('p', { class: 'mono pre' }, report.summary + '\n\n' + report.versions.map((v) => `${v.name} ${v.version} · ${v.locator}`).join('\n')))))];
 }
 
+/* Вращающийся ротор и счётчик секунд. Секунды скрыты от экранного диктора, чтобы он не читал каждую. */
+function loadingView() {
+  return el('div', { class: 'loading' }, el('div', { class: 'loader', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
+    el('div', {}, el('p', { role: 'status', class: 'answer-lead' }, 'Считаем ответ…'),
+      el('p', { class: 'meaning', 'aria-hidden': 'true' }, 'Прошло ', el('span', { id: 'elapsed' }, '0'), ' с. Месяц считается несколько секунд, год по всему парку может занять больше минуты.')));
+}
+
 export function renderResult(state, actions) {
   const v = state.view;
   const line = (text, role) => el('p', { role, style: 'font-size:20px' }, text);
   document.getElementById('result').replaceChildren(...(
     v.status === 'ready' ? reportView(v.report, state, actions)
-    : v.status === 'loading' ? [line('Поднялся ветер, считаем…', 'status')]
+    : v.status === 'loading' ? [loadingView()]
     : v.status === 'failed' ? [line(v.error.message, 'alert')]
     : [line('Выберите турбину и нажмите «Рассчитать».')]));
 }

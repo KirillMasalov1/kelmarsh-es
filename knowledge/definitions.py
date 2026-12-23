@@ -196,6 +196,7 @@ class Bundle:
     hypotheses: tuple[Hypothesis, ...] = ()
     schema: Schema | None = None
     execution: tuple[Execution, ...] = ()
+    messages: tuple[tuple[str, str], ...] = ()
 
 
 class KnowledgeLoader(Protocol):

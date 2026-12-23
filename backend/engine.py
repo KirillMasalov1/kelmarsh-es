@@ -246,15 +246,15 @@ class _Search:
                 if name in result.against:
                     reason = 'Есть свидетельства против этой версии.'
                 elif name not in criteria:
-                    reason = 'Автоматический критерий подтверждения пока не задан.'
+                    reason = 'Подтвердить её автоматически нельзя: критерий не задан.'
                 elif name not in proofs:
                     reason = f'Нет подтверждающего факта {criteria[name]}.'
                 else:
                     reason = 'Для итогового вывода требуется устранить ограничения проверки.'
                 text = (
-                    f'Гипотеза «{hypothesis.statement}». {reason} '
-                    f'В пользу версии говорило бы условие «{hypothesis.support}». '
-                    f'Против неё — «{hypothesis.against}». '
+                    f'Версия: {hypothesis.statement[0].lower()}{hypothesis.statement[1:]}. {reason} '
+                    f'За неё говорит: {hypothesis.support[0].lower()}{hypothesis.support[1:]}. '
+                    f'Против: {hypothesis.against[0].lower()}{hypothesis.against[1:]}. '
                     f'{hypothesis.limitation}.'
                 )
                 self.memory.findings.append(Finding(

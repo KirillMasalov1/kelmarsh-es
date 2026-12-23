@@ -58,6 +58,7 @@ export interface Outcome {
   readonly check: Check;
   readonly status: "resolved" | "partial" | "insufficient" | "conflict" | "exhausted";
   readonly cause: "confirmed" | "supported" | "unconfirmed" | "conflict" | "no_deviation" | null;
+  readonly answer: ReadonlyArray<string>;
 }
 
 export interface Period {

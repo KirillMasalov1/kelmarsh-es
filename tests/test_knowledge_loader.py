@@ -186,3 +186,13 @@ class AdviceTests(unittest.TestCase):
                    for action in production.program.actions)
         }
         self.assertEqual({goal.id for goal in bundle.goals} - advised, set())
+
+    def test_quoted_questions_exist(self) -> None:
+        """Вопрос в кавычках должен существовать: клиент делает из него кнопку."""
+        bundle = load_bundle()
+        titles = {goal.title for goal in bundle.goals}
+        for production in bundle.productions:
+            for action in production.program.actions:
+                if action.kind == 'finding' and action.target == 'recommendation':
+                    quoted = {part.partition('»')[0] for part in action.value.split('«')[1:]}
+                    self.assertLessEqual(quoted, titles, production.rule.id)

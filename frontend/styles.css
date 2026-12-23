@@ -93,7 +93,11 @@ summary.link{display:inline-block;line-height:44px}
 .answer-caption{flex-basis:100%}
 .question-result{overflow-wrap:anywhere;margin:26px 0}
 .question-result .meaning{color:var(--mute);margin:12px 0}
-.question-result .advice{margin-top:14px}
+.question-result .advice{margin:16px 0;padding:12px 16px;border-left:3px solid var(--gold);background:color-mix(in srgb,var(--gold) 10%,transparent)}
+.answer-lead{font-size:24px;line-height:1.35;margin:12px 0;max-width:46ch}
+.answer-details{margin:0 0 12px;padding-left:20px;line-height:1.6;max-width:80ch}
+.proof{border-top:1px solid var(--rule);padding:10px 0}.proof p{margin:0}
+.audit{margin-top:28px;border-top:1px solid var(--rule);padding-top:8px}
 @media(max-width:600px){.answer-line span{flex-basis:100%}.question-result{padding-right:0}}
 
 /* Окна ролей. */
@@ -142,3 +146,12 @@ summary.link{display:inline-block;line-height:44px}
 .bars .gap i{opacity:.45}
 @media (max-width:600px){.months{grid-template-columns:1fr}.bars span{display:none}}
 .workspace .tiles{margin-bottom:18px}
+
+/* Ответ сразу под формой. Высота держит индикатор на месте, пока идёт расчёт. */
+#result{padding-top:24px;padding-bottom:24px}
+.loading{display:flex;align-items:center;gap:24px;min-height:220px}
+.loader{position:relative;flex:none;width:84px;height:84px;animation:spin 1.6s linear infinite}
+.loader i{position:absolute;left:50%;bottom:50%;width:8px;height:42px;margin-left:-4px;border-radius:8px 8px 3px 3px;background:var(--gold);transform-origin:50% 100%}
+.loader i:nth-child(2){transform:rotate(120deg)}.loader i:nth-child(3){transform:rotate(240deg)}
+@media (prefers-reduced-motion:reduce){.loader{animation:none}}
+.link.inline{min-height:0;font:inherit;color:var(--gold);text-align:left}

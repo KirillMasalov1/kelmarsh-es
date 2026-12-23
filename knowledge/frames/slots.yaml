@@ -162,7 +162,7 @@ calculations:
     owner: Turbine
     version: F04.features.v1
     slots:
-      unknown_ends: count
+      open_stops: count
   F05.features.v1:
     owner: Turbine
     version: F05.features.v1
@@ -188,18 +188,20 @@ calculations:
     owner: Turbine
     version: F10.features.v1
     slots:
-      pressure_delta: bar
+      pressure_change: "1"
   F11.features.v1:
     owner: Turbine
     version: F11.features.v1
     slots:
       median_delta: kW
+      count: count
   F12.features.v1:
     owner: Turbine
     version: F12.features.v1
     slots:
       sector_delta: kW
-      control_delta: kW
+      sector_gap: kW
+      smallest_sample: count
   F13.features.v1:
     owner: Farm
     version: F13.features.v1

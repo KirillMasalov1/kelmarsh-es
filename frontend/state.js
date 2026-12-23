@@ -24,9 +24,12 @@ function turbine() {
 }
 
 function render() {
-  $('run').disabled = state.view.status === 'loading';
-  $('sceneBox').classList.toggle('gust', state.view.status === 'loading');
-  renderResult(state, { demo: DEMO, more: () => { state.limit += 20; render(); } });
+  const loading = state.view.status === 'loading';
+  $('run').disabled = loading;
+  $('run').textContent = loading ? 'Считаем…' : 'Рассчитать';
+  $('result').setAttribute('aria-busy', String(loading));
+  $('sceneBox').classList.toggle('gust', loading);
+  renderResult(state, { demo: DEMO, more: () => { state.limit += 20; render(); }, ask: openQuestion });
 }
 
 const periodError = () => (!$('start').value || !$('end').value ? 'Укажите обе даты.' : $('start').value < $('end').value ? '' : 'Начало должно быть раньше конца.');
@@ -78,6 +81,16 @@ async function selectObject(id) {
   state.object = id; $('object').value = id; showCamera(turbine()); await contextChanged();
 }
 
+/* Переход из совета: тот же объект и период, при необходимости окно другой роли. */
+function openQuestion(goal) {
+  if (!questions().some((o) => o.id === goal)) {
+    const audience = state.options.find((o) => o.id === goal)?.audience || [];
+    if (audience[0]) { history.replaceState(null, '', '#' + audience[0]); chooseRole(); }
+  }
+  state.goal = goal; $('goal').value = goal;
+  submit(new Event('submit'));
+}
+
 async function submit(event) {
   if (event) event.preventDefault();
   const error = periodError() || (!state.object && 'Выберите оборудование.') || (!$('goal').value && 'Вопросы ещё не загружены.') || '';
@@ -86,17 +99,23 @@ async function submit(event) {
   const goal = $('goal').value;
   const request = { run_id: uuid(), scope: scope(), mode: 'targeted', goals: goal === 'all' ? questions().map((o) => o.id) : [goal] };
   state.view = { status: 'loading' }; state.limit = 20; render();
+  // Форма встаёт наверх экрана, индикатор и ответ — сразу под ней. Автозапуск демо страницу не двигает.
+  if (event) $('ask').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
   const began = Date.now();
+  const clock = setInterval(() => {
+    if (ticket !== state.ticket || state.view.status !== 'loading') clearInterval(clock);
+    else $('elapsed').textContent = Math.round((Date.now() - began) / 1000);
+  }, 1000);
   let task;
   try {
     try { task = await client.submit(request); }
     catch { task = await client.retrieve(request.run_id); }   // обрыв связи: сначала спросить по тому же ID
     while (ticket === state.ticket && !isProblem(task) && (task.status === 'pending' || task.status === 'running')) {
-      await sleep(DEMO ? 500 : 1500);
+      await sleep(500);
       task = await client.retrieve(request.run_id);
     }
   } catch { task = offline; }
-  await sleep(Math.max(0, 2200 - (Date.now() - began)));      // дать порыву ветра закончиться
+  await sleep(Math.max(0, 500 - (Date.now() - began)));       // индикатор не должен мелькать
   if (ticket !== state.ticket) return;                        // ответ устарел
   if (isProblem(task)) state.view = { status: 'failed', error: task };
   else if (task.status === 'failed') state.view = { status: 'failed', error: task.error };

@@ -1,0 +1,42 @@
+# Русские названия сообщений журнала. Оригинал и код в отчёте сохраняются.
+# Перевод поясняет текст сообщения и не устанавливает причину события.
+# Сообщение без перевода показывается как в журнале.
+"Battery test": Плановый тест батарей
+"Stop battery test": Остановка теста батарей
+"Manual stop - on site": Ручная остановка на месте
+"Manual stop - remote": Удалённая ручная остановка
+"Manual stop without login": Ручная остановка без входа в систему
+"Manual brake": Ручное торможение
+"Cable autounwind": Раскрутка кабеля
+"Anemometer defect": Сбой анемометра
+"Vane defect": Сбой флюгера
+"Icing (stop)": Обледенение
+"Icing (anemometer)": Обледенение анемометра
+"Timeout ready for connection": Не дождалась готовности к подключению
+"Hydraulic oil flushing operation": Промывка гидравлики
+"Low hydraulic pressure": Низкое давление в гидравлике
+"Data communication unavailable": Нет связи
+"Technical curtailment": Техническое ограничение мощности
+"Tower oscillation X level 1": Колебания башни по оси X, уровень 1
+"Tower oscillation X level 2": Колебания башни по оси X, уровень 2
+"Tower oscillation Y level 1": Колебания башни по оси Y, уровень 1
+"Tower resonance": Резонанс башни
+"Grid loss": Пропала сеть
+"Overvoltage": Повышенное напряжение
+"Frequency converter error": Ошибка преобразователя частоты
+"Frequency converter load rejection": Сброс нагрузки преобразователя частоты
+"Max.temp.conv.inl.>perm.out.t.": Высокая температура на входе преобразователя
+"Deviation winddirection > 60°": Отклонение от ветра больше 60°
+"Deviation of wind direction>45°": Отклонение от ветра больше 45°
+"Wind < power": Ветер слабее, чем следует из мощности
+"Drive train monitor level 1": Монитор силовой передачи, уровень 1
+"Drive train monitor level 2": Монитор силовой передачи, уровень 2
+"Pitch angle deviation": Рассогласование углов лопастей
+"Pitch current asymmetry": Несимметричный ток приводов лопастей
+"Max. pitch speed encoder B": Предельная скорость поворота лопасти B
+"Repeating error BP52": Повторяющаяся ошибка BP52
+"Safety chain open": Разомкнута цепь безопасности
+"Yaw error": Ошибка поворота гондолы
+"Uncontrolled yaw movement": Неуправляемый поворот гондолы
+"Rotor overspeed nacelle": Превышение оборотов ротора
+"Overload gear oil pump": Перегрузка масляного насоса редуктора

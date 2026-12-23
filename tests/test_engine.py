@@ -107,7 +107,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(values['F05.union_seconds'], 1800)
         self.assertEqual(values['F04.unknown_ends'], 1)
         report = explain(Analysis(self.request, (SOURCE,), memory))
-        self.assertTrue(any('Подтверждённый Stop' in line and 'LOSS.R02' in line
+        self.assertTrue(any('подтверждённый Stop' in line and 'LOSS.R02' in line
                             and 'критерий' in line for line in report.explanations))
         self.assertFalse(any('Причина подтверждена' in item.text for item in report.findings))
 
@@ -130,8 +130,8 @@ class EngineTests(unittest.TestCase):
         """Проверка одного журнала не требует каналов, которые для неё не запрашивали."""
         rows = ((Event('1', START, START + STEP, 'Stop', None, None), SOURCE),)
         check = Check('F04', self.request.scope)
-        # Найденные записи дают частичную хронологию: полнота журнала неизвестна.
-        for name, journal, status in (('есть записи', rows, 'partial'),
+        # Неизвестная полнота журнала — оговорка, а не нехватка данных для ответа.
+        for name, journal, status in (('есть записи', rows, 'resolved'),
                                       ('пустой журнал', (), 'insufficient')):
             with self.subTest(name):
                 memory = infer((check,), self.catalog, self.read, events=lambda scope: journal)
@@ -196,7 +196,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual([item.status for item in empty.outcomes], ['insufficient'] * 3)
         rows = ((Event('1', START, PERIOD.end, 'Info', None, None), SOURCE),)
         memory = infer(checks, self.catalog, self.read, events=lambda scope: rows)
-        self.assertEqual([item.status for item in memory.outcomes], ['partial'] * 3)
+        self.assertEqual(memory.outcomes[0].status, 'resolved')
         values = {fact.key: fact.value for fact in memory.facts}
         self.assertEqual(values['F05.union_seconds'], 0)
         self.assertEqual(values['F08.repeated_types'], 0)

@@ -25,7 +25,7 @@
   outputs: [energy_priorities, recurrence_priorities]
 - id: F04
   title: Хронология событий
-  classes: [Farm, Device]
+  classes: [Farm, Turbine]
   entry: both
   audience: [mechanic]
   required: [F14]

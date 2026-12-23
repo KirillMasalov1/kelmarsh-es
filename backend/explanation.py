@@ -1,7 +1,9 @@
 """Представление сохранённых оснований без обращения к текущей БЗ или БД."""
 
 from collections import defaultdict
+from dataclasses import replace
 
+from .answers import compose_answer
 from .domain import Analysis, ContractError, Fact, Report
 
 
@@ -54,7 +56,8 @@ def explain(analysis: Analysis) -> Report:
             rule = decision.rule
             evidence_facts = (facts_by_id[fact_id] for fact_id in decision.evidence)
             values = [f'{fact.key} = {_format_measurement(fact)}' for fact in evidence_facts]
-            reasons.append(f'{rule.id} v{rule.version}. {decision.reason}. ' + ', '.join(values))
+            reasons.append(f'{rule.id} v{rule.version}. {decision.reason.rstrip(".")}. '
+                           + ', '.join(values))
 
         scope = finding.scope
         period = scope.period
@@ -105,5 +108,7 @@ def explain(analysis: Analysis) -> Report:
     elif not memory.findings and len(summary_lines) == 2:
         summary_lines.append('Проверки завершены без заключений. Исправность не подтверждена.')
 
+    outcomes = tuple(replace(outcome, answer=compose_answer(outcome, memory))
+                     for outcome in memory.outcomes)
     return Report(request, analysis.versions, memory.facts, memory.findings, memory.decisions,
-                  '\n'.join(summary_lines), tuple(explanations), memory.outcomes)
+                  '\n'.join(summary_lines), tuple(explanations), outcomes)

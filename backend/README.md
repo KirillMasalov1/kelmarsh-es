@@ -29,6 +29,7 @@ POST /v1/analyses с уникальным UUID, объектом «1», окно
 | [losses](losses.py), [features](features.py) | Измерения → расчётные значения | Расчёты используются движком и аудитом |
 | [evaluator](evaluator.py) | Правило, проверка и факты → Evaluation | Исполнение одной продукции работает |
 | [explanation](explanation.py) | explain проверяет ссылки и формирует Report | Работает |
+| [answers](answers.py) | compose_answer пересказывает факты вопроса словами для Outcome.answer. Порогов и чтения БД нет | Работает |
 
 [Контракты](../docs/contracts.md) · [решение и ограничения](../docs/decisions/011-backend.md) · [API](../frontend/README.md)
 

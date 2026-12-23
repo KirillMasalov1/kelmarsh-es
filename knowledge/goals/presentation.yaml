@@ -8,7 +8,7 @@ F02:
 F03:
   rank_changes: "{object} — изменили позицию на общих окнах · {value}"
 F04:
-  unknown_ends: "{object} — события без окончания · {value}"
+  records: "{object} — записи журнала · {value}"
 F05:
   union_seconds: "{object} — закрытые Stop {value}"
 F06:
