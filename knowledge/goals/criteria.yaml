@@ -6,25 +6,34 @@ F04: {required: [F04.unknown_ends]}
 F05:
   required: [F05.union_seconds]
   limitations:
-    zero.intervals: Закрытые Stop не найдены. Причина потерь не установлена.
+    zero.intervals: В доступных записях закрытые Stop не найдены.
 F06:
-  required: [F06.devices, F06.spread]
+  required: [F06.group_count]
   limitations:
-    missing.group_count: Нет закрытых эпизодов связи для сравнения времени восстановления.
+    zero.group_count: В доступном журнале нет групп, отвечающих условиям сравнения связи.
 F07:
   required: [F07.deficit_kw]
   explanation: true
   limitations:
     always: Само отставание не устанавливает достаточность ветра или причину снижения.
-F08: {required: [F08.peak_stops]}
+F08:
+  required: [F08.repeated_types]
+  limitations:
+    zero.repeated_types: В доступных записях повторяющихся типов закрытых Stop не найдено.
 F09:
   required: [F09.comparable_hours]
   limitations:
     zero.comparable_hours: Недостаточно рабочих аналогов на совпадающих метках.
-F10: {required: [F10.pressure_delta]}
+F10:
+  required: [F10.pressure_delta]
+  limitations:
+    missing.pressure_delta: Для эпизода нет сопоставимой пары измерений давления. Проверьте предшествующий час и обороты.
 F11: {required: [F11.median_delta]}
 F12: {required: [F12.sector_delta, F12.control_delta]}
-F13: {required: [F13.common, F13.difference_kwh]}
+F13:
+  required: [F13.common, F13.difference_kwh]
+  limitations:
+    zero.common: Проверьте экспорт счётчика и всех турбин на совпадающих метках UTC.
 F14:
   required: [F14.present, F14.expected]
   limitations:

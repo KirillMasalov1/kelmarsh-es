@@ -226,8 +226,9 @@ class CatalogTests(unittest.TestCase):
         cat = catalog()
         scope = Scope('1', Period(START, START + timedelta(minutes=10)))
         rules = cat.rules(Check('F02', scope))
-        self.assertEqual([rule.id for rule in rules],
-                         ['LOSS.R01', 'LOSS.R02', 'LOSS.R03', 'LOSS.R04', 'LOSS.R05', 'LOSS.R06'])
+        ids = [rule.id for rule in rules]
+        self.assertEqual(sorted(ids), [f'LOSS.P0{n}' for n in range(1, 5)]
+                         + [f'LOSS.R0{n}' for n in range(1, 7)])
         self.assertEqual(cat.production(rules[0]).rule, rules[0])
         self.assertEqual(cat.rules(Check('F02', replace(scope, object_id='farm/kelmarsh'))), ())
         self.assertEqual([rule.id for rule in cat.rules(Check('F14', scope))], ['Q01', 'Q02'])

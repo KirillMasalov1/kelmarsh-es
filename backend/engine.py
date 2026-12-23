@@ -11,7 +11,7 @@ from sqlalchemy.engine import Engine
 from .calculations import AGGREGATIONS, Calculation, EventReader, FactReader, Snapshot
 from .catalog import Catalog
 from .domain import (
-    Analysis, Check, ContractError, Memory, Mode, Outcome, Report, Request, Scope,
+    Analysis, Check, ContractError, Finding, Memory, Mode, Outcome, Report, Request, Scope,
 )
 from .explanation import explain
 from .memory import Result, Status, Task, WorkingMemory
@@ -19,7 +19,7 @@ from .postgres_facts import read_events, read_facts, read_snapshot
 
 
 # Итог вопроса по нескольким исполнителям — худший из них, в этом порядке.
-SEVERITY = (Status.CONFLICT, Status.INSUFFICIENT, Status.EXHAUSTED, Status.RESOLVED)
+SEVERITY = (Status.CONFLICT, Status.INSUFFICIENT, Status.PARTIAL, Status.EXHAUSTED, Status.RESOLVED)
 FINISHED = set(SEVERITY)
 
 
@@ -168,7 +168,9 @@ class _Search:
         result.available.update(child_result.available)
         result.confirmed.update(child_result.confirmed)
         if child.check.goal in self.catalog.goal(parent.check.goal).required:
-            result.limited |= self.memory.states[child] in (Status.INSUFFICIENT, Status.CONFLICT)
+            result.limited |= self.memory.states[child] in (
+                Status.PARTIAL, Status.INSUFFICIENT, Status.CONFLICT,
+            )
         result.conflict |= child_result.conflict
 
     def advance(self, task: Task) -> Status | None:
@@ -196,18 +198,29 @@ class _Search:
             if result.follow_up and self.wait_for(task, tuple(result.follow_up), self.priorities[task]):
                 return None
 
-        # Без каналов проверка по проекции смотрит только журнал: факты каналов
-        # не появятся, а его неполноту уже отразила сама операция.
-        journal_only = plan.projection == 'channels' and not task.channels
-        required = set() if journal_only else set(plan.required_facts)
+        required = set(plan.required_facts)
+        if plan.projection == 'channels' and not task.channels:
+            required = {f'{check.goal}.journal_records'}
         sufficient = required <= result.available
 
-        confirmed = any(
-            name in result.support and name not in result.against and key in result.confirmed
-            for name, key in plan.confirmations
-        )
+        proofs = {
+            name: result.confirmed[key] for name, key in plan.confirmations
+            if name in result.support and name not in result.against and key in result.confirmed
+        }
+        confirmed = bool(proofs)
         alternatives = self.alternatives[task]
         if confirmed and sufficient and not result.conflict and not result.limited:
+            for name, proof in proofs.items():
+                hypothesis = self.hypotheses[name]
+                reason = f'Причина подтверждена по критерию {proof.key}. {hypothesis.statement}.'
+                self.memory.record(check, reason, (proof,))
+                ids = list(result.evidence.get(name, ()))
+                if proof.derived_by:
+                    ids.append(proof.derived_by)
+                ids.append(self.memory.decisions[-1].id)
+                self.memory.findings.append(Finding(
+                    check.scope, 'hypothesis', reason, tuple(dict.fromkeys(ids)),
+                ))
             skipped = [item.hypothesis for item in alternatives if item.hypothesis in result.support]
             if skipped:
                 self.memory.record(check, 'Критерий выполнен. Пропущены ' + ', '.join(skipped))
@@ -223,18 +236,51 @@ class _Search:
             if self.wait_for(task, children, alternative.priority):
                 return None
 
+        if plan.explanation and not result.no_deviation:
+            criteria = dict(plan.confirmations)
+            for alternative in goal.alternatives:
+                name = alternative.hypothesis
+                if name not in result.evidence:
+                    continue
+                hypothesis = self.hypotheses[name]
+                if name in result.against:
+                    reason = 'Есть свидетельства против этой версии.'
+                elif name not in criteria:
+                    reason = 'Автоматический критерий подтверждения пока не задан.'
+                elif name not in proofs:
+                    reason = f'Нет подтверждающего факта {criteria[name]}.'
+                else:
+                    reason = 'Для итогового вывода требуется устранить ограничения проверки.'
+                text = (
+                    f'Гипотеза «{hypothesis.statement}». {reason} '
+                    f'В пользу версии говорило бы условие «{hypothesis.support}». '
+                    f'Против неё — «{hypothesis.against}». '
+                    f'{hypothesis.limitation}.'
+                )
+                self.memory.findings.append(Finding(
+                    check.scope, 'hypothesis', text, tuple(dict.fromkeys(result.evidence[name])),
+                ))
         if result.conflict:
             self.memory.record(check, 'Сохраняются противоречивые основания.', limitation=True)
             return Status.CONFLICT
+        if result.empty:
+            self.memory.record(check, f'{check.goal}. Нет значений ни по одному каналу.', limitation=True)
+            return Status.INSUFFICIENT
         if not sufficient:
             missing = ', '.join(sorted(required - result.available))
             self.memory.record(check, f'{check.goal}. Нет данных для {missing}.', limitation=True)
+            if required & result.available:
+                return Status.PARTIAL
             return Status.INSUFFICIENT
+        if plan.explanation and result.no_deviation:
+            return Status.RESOLVED
         if plan.explanation and not confirmed:
-            self.memory.record(check, 'Причина не доказана. Сохранены наблюдения и ограничения.',
-                               limitation=True)
-            return Status.EXHAUSTED
-        return Status.INSUFFICIENT if result.limited else Status.RESOLVED
+            reason = ('Проверены доступные версии.' if result.evidence or result.aligned else
+                      'Проверьте режим работы, ветер и журнал на метках отклонений.')
+            status = Status.PARTIAL if result.limited else Status.EXHAUSTED
+            self.memory.record(check, f'{check.goal}. Причина не доказана. {reason}', limitation=True)
+            return status
+        return Status.PARTIAL if result.limited else Status.RESOLVED
 
     def run(self, roots: tuple[Check, ...]) -> Memory:
         """Запустить независимые корни и дождаться возврата всех зависимостей."""
@@ -276,7 +322,25 @@ class _Search:
     def outcome(self, root: Check, tasks: tuple[Task, ...]) -> Outcome:
         """Свести состояния исполнителей вопроса. Без маршрута данных недостаточно."""
         states = {self.memory.states[task] for task in tasks} or {Status.INSUFFICIENT}
-        return Outcome(root, next(status.value for status in SEVERITY if status in states))
+        if Status.INSUFFICIENT in states and states & {
+            Status.RESOLVED, Status.PARTIAL, Status.EXHAUSTED,
+        }:
+            states.remove(Status.INSUFFICIENT)
+            states.add(Status.PARTIAL)
+        status = next(status for status in SEVERITY if status in states)
+        cause = None
+        if self.plans[root.goal].explanation:
+            if status == Status.CONFLICT:
+                cause = 'conflict'
+            elif tasks and all(self.memory.results[task].no_deviation for task in tasks):
+                cause = 'no_deviation'
+            elif status == Status.RESOLVED:
+                cause = 'confirmed'
+            elif any(self.memory.results[task].aligned for task in tasks):
+                cause = 'supported'
+            else:
+                cause = 'unconfirmed'
+        return Outcome(root, status.value, cause)
 
 
 def infer(

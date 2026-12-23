@@ -38,6 +38,7 @@ export interface Fact {
   readonly coverage: Coverage | null;
   readonly sources: ReadonlyArray<Source>;
   readonly derived_by: string | null;
+  readonly context: string;
 }
 
 export interface Finding {
@@ -54,7 +55,8 @@ export interface Option {
 
 export interface Outcome {
   readonly check: Check;
-  readonly status: "resolved" | "insufficient" | "conflict" | "exhausted";
+  readonly status: "resolved" | "partial" | "insufficient" | "conflict" | "exhausted";
+  readonly cause: "confirmed" | "supported" | "unconfirmed" | "conflict" | "no_deviation" | null;
 }
 
 export interface Period {

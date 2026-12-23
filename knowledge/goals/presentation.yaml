@@ -19,6 +19,9 @@ F08:
   repeated_types: "{object} — типы повторяющихся остановок · {value}"
 F09:
   comparable_hours: "{object} — длительность сопоставимых наблюдений {value}"
+  episode_count: "{object} — температурные серии по правилу {value}"
+  total_minutes: "{object} — общая длительность серий {value}"
+  episode_minutes: "{object} · {start} — длительность серии {value}"
 F10:
   pressure_delta: "{object} · {start} — изменение давления {value}"
 F11:
