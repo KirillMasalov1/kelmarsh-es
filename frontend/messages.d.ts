@@ -51,6 +51,7 @@ export interface Finding {
 export interface Option {
   readonly id: string;
   readonly title: string;
+  readonly audience: ReadonlyArray<string>;
 }
 
 export interface Outcome {
@@ -62,6 +63,15 @@ export interface Outcome {
 export interface Period {
   readonly start: string;
   readonly end: string;
+}
+
+export interface Point {
+  readonly start: string;
+  readonly value: number | null;
+  readonly minimum: number | null;
+  readonly maximum: number | null;
+  readonly count: number;
+  readonly quality: "valid" | "partial" | "missing" | "not_loaded" | "suspect";
 }
 
 export interface Problem {
@@ -85,6 +95,13 @@ export interface Report {
   readonly summary: string;
   readonly explanations: ReadonlyArray<string>;
   readonly outcomes: ReadonlyArray<Outcome>;
+}
+
+export interface Series {
+  readonly key: string;
+  readonly unit: string | null;
+  readonly step_seconds: number;
+  readonly points: ReadonlyArray<Point>;
 }
 
 export interface Request {

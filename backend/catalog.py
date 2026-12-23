@@ -147,8 +147,34 @@ class Catalog:
         Raises:
             ContractError: объект отсутствует в каталоге.
         """
-        return tuple(Option(check.goal, self.goal(check.goal).title)
-                     for check in self.checks(scope, Mode.TARGETED))
+        goals = (self.goal(check.goal) for check in self.checks(scope, Mode.TARGETED))
+        return tuple(Option(goal.id, goal.title, goal.audience) for goal in goals)
+
+    def measured(self, object_id: str) -> tuple[str, tuple[Option, ...]]:
+        """Найти устройство с измерениями и каналы объекта для графиков.
+
+        Узел читает измерения устройства, в состав которого входит. У парка
+        своих измерений нет, поэтому для него каналов нет.
+
+        Returns:
+            ID устройства и каналы в порядке связей БЗ.
+
+        Raises:
+            ContractError: объект отсутствует в каталоге.
+        """
+        self.classes(object_id)
+        headers = {signal.key: signal.header for signal in self.bundle.signals}
+        keys = tuple(dict.fromkeys(
+            link.target for link in self.relations(object_id, 'CHARACTERIZED_BY')
+            if link.target in headers and link.target.partition('.')[0].endswith('_measurements')
+        ))
+        device = object_id
+        farm = self.incoming('Farm', 'INSTANCE_OF')[0].subject
+        while parents := self.relations(device, 'PART_OF'):
+            if parents[0].target == farm:
+                break
+            device = parents[0].target
+        return device, tuple(Option(key, headers[key]) for key in keys)
 
     def production(self, rule: Rule) -> Production:
         """Найти операцию и разрешённые выходы по ID и версии правила."""

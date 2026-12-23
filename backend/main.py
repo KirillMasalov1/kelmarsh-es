@@ -1,7 +1,7 @@
 """Сборка веб-приложения и управление временем жизни очереди."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from functools import partial
 from pathlib import Path
@@ -15,8 +15,8 @@ from knowledge.loader import load_bundle
 from .api import problem_response, router
 from .calculations import validate_operations
 from .catalog import Catalog
-from .domain import Problem
-from .postgres_facts import worker_database
+from .domain import Problem, Scope, Series
+from .postgres_facts import read_series, read_snapshot, worker_database
 from .tasks import AnalysisQueue, CatalogCache, load_catalog
 
 FRONTEND = Path(__file__).resolve().parents[1] / 'frontend'
@@ -51,11 +51,25 @@ def read_catalog(app: FastAPI) -> Catalog:
         database.dispose()
 
 
-def create_app(queue: AnalysisQueue | None = None, catalog: CatalogCache | None = None) -> FastAPI:
+def read_measurements(scope: Scope, keys: tuple[str, ...]) -> tuple[Series, ...]:
+    """Прочитать ряды для графиков в отдельном снимке и закрыть соединения."""
+    database = worker_database()
+    try:
+        with read_snapshot(database) as connection:
+            return read_series(connection, scope, keys)
+    finally:
+        database.dispose()
+
+
+def create_app(
+    queue: AnalysisQueue | None = None, catalog: CatalogCache | None = None,
+    series: Callable[[Scope, tuple[str, ...]], tuple[Series, ...]] = read_measurements,
+) -> FastAPI:
     """Собрать приложение с изолированной очередью и каталогом для сервера или теста."""
     app = FastAPI(title='Kelmarsh ES', lifespan=lifespan)
     app.state.queue = queue or AnalysisQueue()
     app.state.catalog = catalog or CatalogCache(partial(read_catalog, app))
+    app.state.series = series
     app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(router)
     # Монтируется после маршрутов: /v1 и /docs имеют приоритет перед файлами.

@@ -5,12 +5,14 @@ from dataclasses import asdict
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from fastapi import APIRouter, Request as HttpRequest
+from fastapi import APIRouter, Query, Request as HttpRequest
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from .catalog import Catalog
 from .domain import (
-    Asset, ContractError, Mode, Option, Period, Problem, Request, Scope, StorageError, TaskStatus,
+    Asset, ContractError, Mode, Option, Period, Problem, Request, Scope, Series, StorageError,
+    TaskStatus,
 )
 
 router = APIRouter(prefix='/v1')
@@ -65,6 +67,47 @@ async def goals(
         return catalog.goals(Scope(object_id, period))
     except ContractError:
         return problem_response(Problem('not_found', 'Объект отсутствует в каталоге'))
+
+
+@router.get('/channels', response_model=tuple[Option, ...], responses={
+    code: {'model': Problem} for code in (404, 503)
+})
+async def channels(object_id: str, http: HttpRequest) -> tuple[Option, ...] | JSONResponse:
+    """Перечислить каналы измерений объекта. У парка список пуст."""
+    catalog = await request_catalog(http)
+    if isinstance(catalog, JSONResponse):
+        return catalog
+    try:
+        return catalog.measured(object_id)[1]
+    except ContractError:
+        return problem_response(Problem('not_found', 'Объект отсутствует в каталоге'))
+
+
+@router.get('/series', response_model=tuple[Series, ...], responses={
+    code: {'model': Problem} for code in (404, 422, 503)
+})
+async def series(
+    object_id: str, start: datetime, end: datetime, http: HttpRequest,
+    channel: list[str] = Query(),
+) -> tuple[Series, ...] | JSONResponse:
+    """Отдать ряды до шести каналов объекта за период для графиков."""
+    period = Period(start, end)
+    if not valid_period(period) or not 0 < len(channel) <= 6 or len(set(channel)) != len(channel):
+        return problem_response(Problem('invalid', 'Проверьте период UTC и каналы'))
+    catalog = await request_catalog(http)
+    if isinstance(catalog, JSONResponse):
+        return catalog
+    try:
+        device, available = catalog.measured(object_id)
+    except ContractError:
+        return problem_response(Problem('not_found', 'Объект отсутствует в каталоге'))
+    if not set(channel) <= {option.id for option in available}:
+        return problem_response(Problem('invalid', 'У объекта нет такого канала'))
+    try:
+        return await run_in_threadpool(http.app.state.series, Scope(device, period), tuple(channel))
+    except StorageError:
+        logging.exception('Ряды измерений недоступны')
+        return problem_response(Problem('unavailable', 'База данных недоступна'))
 
 
 @router.post('/analyses', status_code=202, response_model=TaskStatus, responses={

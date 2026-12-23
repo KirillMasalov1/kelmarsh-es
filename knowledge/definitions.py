@@ -93,6 +93,8 @@ class Goal:
     outputs: tuple[str, ...] = ()
     alternatives: tuple[Alternative, ...] = ()
     version: int = 1
+    # Для кого вопрос показывается в интерфейсе. Это не права доступа.
+    audience: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -57,6 +57,7 @@ def parse_goal(record: dict, classes: set[str]) -> Goal:
         **record, 'classes': owners, 'outputs': unique_names(record['outputs']),
         'required': unique_names(required) if required else (),
         'alternatives': tuple(alternatives),
+        'audience': unique_names(record['audience']) if record.get('audience') else (),
         'version': positive_integer(record.get('version', 1)),
     })
 
