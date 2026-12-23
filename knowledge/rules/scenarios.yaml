@@ -1,7 +1,7 @@
 schema: 1
 rules:
   - id: ENERGY.01
-    version: "2"
+    version: "3"
     goal: F01
     description: Покрытие экспорта за месяц
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -15,17 +15,17 @@ rules:
       matched:
         - finding:
             kind: limitation
-            text: "Экспорт за месяц неполон: показана доступная сумма, календарный КИУМ не установлен."
+            text: "Данные за месяц неполные, поэтому выработка занижена, а КИУМ не посчитан."
         - finding:
             kind: recommendation
-            text: "Сравнивайте выработку только по доступным интервалам с одинаковым покрытием. Найдите пропущенные метки экспорта и дозагрузите их, прежде чем считать КИУМ."
+            text: "Дозагрузите пропущенные интервалы. До этого не сравнивайте неполный месяц с остальными."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Покрытие экспорта за месяц».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Покрытие экспорта за месяц».}
   - id: LOSS.R04
-    version: "3"
+    version: "4"
     goal: F02
     description: Отбор отклонений производительности
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -42,17 +42,17 @@ rules:
         - evidence: {hypothesis: H_PERFORMANCE, direction: support}
         - finding:
             kind: observation
-            text: Положительная компонента производительности при нулевых компонентах простоя и ограничений. Для объяснения нужны сравнимые условия.
+            text: Турбина работала без остановки и ограничения, но выдала меньше ожидаемого.
         - finding:
             kind: recommendation
-            text: "Где потери отнесены к производительности без простоя и ограничений, проверьте, устойчиво ли отставание: вопросы «Низкая мощность при достаточном ветре» и «Сравнение мощности по диапазонам ветра»."
+            text: "Сравните турбину с соседними в вопросе «Сравнение мощности по диапазонам ветра». Так видно, постоянное это отставание или разовое."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Отбор отклонений производительности».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Отбор отклонений производительности».}
   - id: LOSS.R05
-    version: "2"
+    version: "3"
     goal: F02
     description: Согласованность разбивки
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -66,17 +66,17 @@ rules:
       matched:
         - finding:
             kind: limitation
-            text: "Составляющие потерь не сходятся с Total, однозначно разделить эту энергию нельзя."
+            text: "Составляющие потерь в исходных данных не сходятся с общей суммой."
         - finding:
             kind: recommendation
-            text: "Где составляющие не сходятся с Total, учитывайте Total один раз и не делите энергию между причинами. Уточните у поставщика данных, как формируются составляющие."
+            text: "Для этих интервалов берите общую сумму потерь, а не её части. Уточните у поставщика данных, как он считает составляющие."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Согласованность разбивки».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Согласованность разбивки».}
   - id: LOSS.R06
-    version: "2"
+    version: "3"
     goal: F02
     description: Возможность сверить известный Total
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -91,17 +91,17 @@ rules:
       matched:
         - finding:
             kind: limitation
-            text: Для независимой сверки не хватает мощности. Известный Total сохраняется.
+            text: "Потери известны, но перепроверить их нельзя: нет данных о мощности."
         - finding:
             kind: recommendation
-            text: "Найдите пропуски фактической и потенциальной мощности там, где Total известен. Без них Total можно показать, но нельзя перепроверить."
+            text: "Дозагрузите фактическую и потенциальную мощность за эти интервалы."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Возможность сверить известный Total».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Возможность сверить известный Total».}
   - id: PRIORITY.01
-    version: "2"
+    version: "3"
     goal: F03
     description: Чувствительность приоритетов к покрытию
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -115,41 +115,41 @@ rules:
       matched:
         - finding:
             kind: limitation
-            text: Порядок турбин меняется при сравнении на общих интервалах. Показать оба порядка.
+            text: "Порядок турбин зависит от пропусков в данных: на общих интервалах он другой."
         - finding:
             kind: recommendation
-            text: "Решение о порядке проверки принимайте по общим интервалам и отдельно отметьте машины, чей рейтинг зависит от пропусков."
+            text: "Выбирайте очередь по общим интервалам: там все турбины в равных условиях."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Чувствительность приоритетов к покрытию».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Чувствительность приоритетов к покрытию».}
   - id: EVENT.01
-    version: "2"
+    version: "3"
     goal: F04
-    description: События без конца
+    description: Остановки без окончания
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
     scope: {class: Turbine, window: period}
     inputs:
-      unknown_ends: F04.unknown_ends
+      open_stops: F04.open_stops
     parameters:
       bound: {value: 0, unit: count, source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}}
-    condition: {gt: [{fact: unknown_ends}, {param: bound}]}
+    condition: {gt: [{fact: open_stops}, {param: bound}]}
     outcomes:
       matched:
         - finding:
             kind: limitation
-            text: Есть записи без времени окончания. Длительность этих записей неизвестна.
+            text: У части остановок не записано окончание, их длительность неизвестна.
         - finding:
             kind: recommendation
-            text: "Найдите окончания этих событий в исходном журнале или соседнем периоде. Не включайте их в длительность, пока конец неизвестен."
+            text: "Найдите окончания этих остановок в исходном журнале. В общее время простоя они пока не входят."
       unmatched: []
       insufficient:
-        - finding: {kind: limitation, text: Недостаточно данных для проверки «События без конца».}
+        - finding: {kind: limitation, text: Недостаточно данных для проверки «Остановки без окончания».}
       conflict:
-        - finding: {kind: limitation, text: Противоречивые основания проверки «События без конца».}
+        - finding: {kind: limitation, text: Противоречивые основания проверки «Остановки без окончания».}
   - id: STOP.01
-    version: "2"
+    version: "4"
     goal: F05
     description: Подтверждённое время Stop
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -163,17 +163,17 @@ rules:
       matched:
         - finding:
             kind: observation
-            text: Есть закрытые Stop. Для длительности учитывается объединение интервалов на этой машине.
+            text: Турбина останавливалась. Пересекающиеся остановки посчитаны один раз.
         - finding:
             kind: recommendation
-            text: "Разберите самые долгие Stop: код, сообщение и категорию. Сопоставьте их с метками потерь, начиная с тех, где энергия наибольшая."
+            text: "Начните с типа остановки, который занял больше всего времени. Сколько энергии на этом потеряно, показывает вопрос «Недовыработка и возможные объяснения»."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Подтверждённое время Stop».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Подтверждённое время Stop».}
   - id: LINK.01
-    version: "2"
+    version: "3"
     goal: F06
     description: Одновременная потеря связи
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -187,17 +187,17 @@ rules:
       matched:
         - finding:
             kind: observation
-            text: Несколько турбин имеют общее начало закрытых Communication. Причина связи между событиями не установлена.
+            text: Несколько турбин потеряли связь в один и тот же момент.
         - finding:
             kind: recommendation
-            text: "Проверьте общий участок связи затронутых турбин за это время: журналы связи и отсутствие измерений на всех машинах группы."
+            text: "Проверьте общее для этих турбин сетевое оборудование."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Одновременная потеря связи».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Одновременная потеря связи».}
   - id: LINK.02
-    version: "2"
+    version: "3"
     goal: F06
     description: Разные окончания группового события
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -213,14 +213,14 @@ rules:
       matched:
         - finding:
             kind: recommendation
-            text: "Окончания связи различаются: там, где восстановление запоздало, проверьте локальное соединение этой турбины отдельно от общего участка."
+            text: "Связь вернулась не у всех сразу. У турбины, которая восстановилась последней, проверьте её собственное подключение."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Разные окончания группового события».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Разные окончания группового события».}
   - id: POWER.01
-    version: "3"
+    version: "4"
     goal: F07
     description: Уставка ниже ориентира при отставании
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -237,14 +237,14 @@ rules:
         - evidence: {hypothesis: H_LIMIT, direction: support}
         - finding:
             kind: recommendation
-            text: "Уставка ниже ориентира при отставании. Проверьте режим ограничения и журнал на этих метках: кто задал уставку и на какой срок."
+            text: "Часть времени мощность ограничивала уставка. Выясните, кто её задал и на какой срок."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Уставка ниже ориентира при отставании».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Уставка ниже ориентира при отставании».}
   - id: REPEAT.01
-    version: "2"
+    version: "4"
     goal: F08
     description: Повтор закрытых Stop одного типа за семь суток
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -252,23 +252,23 @@ rules:
     inputs:
       peak_stops: F08.peak_stops
     parameters:
-      bound: {value: 2, unit: count, source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}}
+      bound: {value: 3, unit: count, source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/017-thresholds.md}}
     condition: {ge: [{fact: peak_stops}, {param: bound}]}
     outcomes:
       matched:
         - finding:
             kind: observation
-            text: Есть отдельные повторные Stop одного типа. Рост частоты требует сопоставимого предыдущего окна.
+            text: Остановка этого типа случилась не меньше трёх раз за неделю.
         - finding:
             kind: recommendation
-            text: "Соберите повторы одного типа в одну проверку: сравните код, сообщение и время и сопоставьте с предыдущим окном той же длины."
+            text: "Разберите повторы вместе, как одну неисправность, если это не плановая операция."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Повтор закрытых Stop одного типа за семь суток».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Повтор закрытых Stop одного типа за семь суток».}
   - id: OIL.SERIES
-    version: "2"
+    version: "3"
     goal: F09
     description: Серия температурных отклонений
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -282,90 +282,95 @@ rules:
       matched:
         - finding:
             kind: observation
-            text: Масло теплее медианы сопоставимых машин более чем на 5 °C в последовательных интервалах. Это пилотный признак для проверки.
+            text: Масло было больше чем на 5 °C теплее, чем у соседних турбин в похожем режиме.
         - finding:
             kind: recommendation
-            text: "Передайте эпизод на проверку специалисту: сопоставьте давление масла на входе, давление насоса и счётчик частиц за те же метки. Это пилотный признак, не диагноз."
+            text: "Посмотрите давление масла и счётчик частиц в вопросе «Сопутствующие признаки нагрева масла». Порог 5 °C пробный, диагнозом он не служит."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Серия температурных отклонений».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Серия температурных отклонений».}
   - id: OIL.01
-    version: "2"
+    version: "4"
     goal: F10
     description: Давление на входе при температурной серии
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
     scope: {class: Turbine, window: episode}
     inputs:
-      pressure_delta: F10.pressure_delta
+      pressure_change: F10.pressure_change
     parameters:
-      bound: {value: 0, unit: bar, source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}}
-    condition: {lt: [{fact: pressure_delta}, {param: bound}]}
+      bound: {value: -0.15, unit: "1", source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/017-thresholds.md}}
+    condition: {lt: [{fact: pressure_change}, {param: bound}]}
     outcomes:
       matched:
         - finding:
             kind: observation
-            text: Медиана давления на входе ниже, чем в предшествующий час при близких оборотах. Причина не установлена.
+            text: Во время нагрева давление масла было больше чем на 15 % ниже, чем часом раньше при тех же оборотах.
         - finding:
             kind: recommendation
-            text: "Проверьте масляный контур на этом эпизоде: давление насоса, датчик давления и записи обслуживания. Причину по одному давлению не устанавливайте."
+            text: "Проверьте масляный насос, датчик давления и записи об обслуживании за эти дни."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Давление на входе при температурной серии».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Давление на входе при температурной серии».}
   - id: WIND.01
-    version: "2"
+    version: "4"
     goal: F11
     description: Сравнение мощности в диапазоне S2
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
     scope: {class: Turbine, window: period}
     inputs:
       median_delta: F11.median_delta
+      count: F11.count
     parameters:
-      bound: {value: 0, unit: kW, source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}}
-    condition: {lt: [{fact: median_delta}, {param: bound}]}
+      bound: {value: -20, unit: kW, source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/017-thresholds.md}}
+      sample: {value: 30, unit: count, source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/017-thresholds.md}}
+    condition: {all: [{lt: [{fact: median_delta}, {param: bound}]}, {ge: [{fact: count}, {param: sample}]}]}
     outcomes:
       matched:
         - finding:
             kind: observation
-            text: В этом диапазоне S2 медиана парных разностей мощности отрицательна. Проверить состав группы и режимы.
+            text: При таком ветре турбина вырабатывает заметно меньше соседней.
         - finding:
             kind: recommendation
-            text: "Повторите сравнение на другом периоде и проверьте число дней, режимы и канал ветра обеих машин, прежде чем считать отставание устойчивым."
+            text: "Повторите сравнение на другом периоде. Если отставание сохранится, проверьте датчик ветра и углы лопастей."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Сравнение мощности в диапазоне S2».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Сравнение мощности в диапазоне S2».}
   - id: SECTOR.01
-    version: "2"
+    version: "4"
     goal: F12
     description: Отставание в секторе относительно контроля
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
     scope: {class: Turbine, window: period}
     inputs:
       sector_delta: F12.sector_delta
-      control_delta: F12.control_delta
+      sector_gap: F12.sector_gap
+      smallest_sample: F12.smallest_sample
     parameters:
       zero: {value: 0, unit: kW, source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}}
-    condition: {all: [{lt: [{fact: sector_delta}, {param: zero}]}, {lt: [{fact: sector_delta}, {fact: control_delta}]}]}
+      gap: {value: -20, unit: kW, source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/017-thresholds.md}}
+      sample: {value: 30, unit: count, source: {name: Kelmarsh ES, version: "1", locator: docs/decisions/017-thresholds.md}}
+    condition: {all: [{lt: [{fact: sector_delta}, {param: zero}]}, {lt: [{fact: sector_gap}, {param: gap}]}, {ge: [{fact: smallest_sample}, {param: sample}]}]}
     outcomes:
       matched:
         - finding:
             kind: observation
-            text: В выбранном секторе наблюдается большее отставание, чем в контрольных направлениях. Ветровой след не доказан.
+            text: Когда ветер дует со стороны соседней турбины, отставание заметно больше, чем при поперечном ветре.
         - finding:
             kind: recommendation
-            text: "Проверьте геометрию пары и повторяемость в этом секторе на другом периоде. До этого не объясняйте отставание ветровым следом."
+            text: "Проверьте то же на другом периоде. Если повторится, вероятная причина — ветровой след соседней турбины."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Отставание в секторе относительно контроля».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Отставание в секторе относительно контроля».}
   - id: BAL.01
-    version: "2"
+    version: "3"
     goal: F13
     description: Доступность баланса
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -379,17 +384,17 @@ rules:
       matched:
         - finding:
             kind: limitation
-            text: Нет общих показаний парка и Grid Meter. Сверка экспорта невозможна.
+            text: "Сверить отдачу нельзя: нет интервалов с показаниями и счётчика, и всех турбин."
         - finding:
             kind: recommendation
-            text: "Выберите период, где есть и счётчик, и все турбины (например, 2018 год в профиле full), либо дозагрузите показания Grid Meter."
+            text: "Выберите период, где есть показания счётчика. В полном наборе данных это 2018 год."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Доступность баланса».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Доступность баланса».}
   - id: BAL.02
-    version: "2"
+    version: "3"
     goal: F13
     description: Общие метки учёта
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -403,17 +408,17 @@ rules:
       matched:
         - finding:
             kind: observation
-            text: Сравнить суммы на общих метках. Разность не устанавливает величину сетевых потерь.
+            text: Суммы сравнены только там, где есть показания и счётчика, и всех турбин.
         - finding:
             kind: recommendation
-            text: "Сверьте границы учёта турбин и счётчика и найдите метки с наибольшей разностью, прежде чем трактовать её как потери."
+            text: "Уточните, где именно стоит счётчик. Без этого разницу нельзя считать потерями в сети."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Общие метки учёта».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Общие метки учёта».}
   - id: Q01
-    version: "2"
+    version: "3"
     goal: F14
     description: Заполненность канала
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -427,17 +432,17 @@ rules:
       matched:
         - finding:
             kind: limitation
-            text: За период нет значений загруженного канала. Показатель по нему недоступен.
+            text: За период нет ни одного значения.
         - finding:
             kind: recommendation
-            text: "Выясните, входит ли источник этого канала в загруженный профиль и регистрировался ли канал в этот период. До этого не используйте зависящий от него вывод."
+            text: "Проверьте, записывался ли этот канал в выбранный период и загружен ли его архив."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Заполненность канала».}
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Заполненность канала».}
   - id: Q02
-    version: "2"
+    version: "3"
     goal: F14
     description: Частичное покрытие канала
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -452,10 +457,10 @@ rules:
       matched:
         - finding:
             kind: limitation
-            text: "Покрытие канала неполное: часть интервалов отсутствует."
+            text: "Часть значений пропущена."
         - finding:
             kind: recommendation
-            text: "Посмотрите самый длинный разрыв канала и проверьте, меняется ли вывод, если сравнивать только общие метки."
+            text: "Не делайте выводов по этому каналу за время разрывов."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Частичное покрытие канала».}
@@ -463,7 +468,7 @@ rules:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Частичное покрытие канала».}
 
   - id: PRIORITY.02
-    version: "1"
+    version: "2"
     goal: F03
     description: Разные лидеры по недовыработке и повторам Stop
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -477,7 +482,7 @@ rules:
       matched:
         - finding:
             kind: recommendation
-            text: Лидеры по валовой недовыработке и повторяемости Stop различаются. Разобрать обе очереди отдельно.
+            text: Больше всего теряет одна турбина, а повторяющихся остановок больше у другой. Разберите их отдельно.
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Нет двух сопоставимых очередей для проверки приоритета.}

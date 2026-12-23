@@ -92,8 +92,9 @@ class Audit:
             local = [e for e in events if e.device == device]
             unknown = sum(e.end is None for e in local)
             self.stats['unknown_ends'] += unknown
-            self.stats['unknown_stop'] += sum(e.end is None and e.status == 'Stop' for e in local)
-            self.apply('EVENT.01', device, self.period, unknown)
+            open_stops = sum(e.end is None and e.status == 'Stop' for e in local)
+            self.stats['unknown_stop'] += open_stops
+            self.apply('EVENT.01', device, self.period, open_stops)
             merged = merge_stops(local, self.period)
             duration = sum((s.end - s.start).total_seconds() for s in merged)
             self.stats['stop_hours'] += duration / 3600
@@ -101,7 +102,7 @@ class Audit:
             self.stats['stop_rows'] += sum(e.status == 'Stop' for e in local)
             self.apply('STOP.01', device, self.period, duration)
             peaks = repeated_stops([e for e in local if e.start >= self.period.start])
-            self.repeats[device] = sum(n >= 2 for n in peaks)
+            self.repeats[device] = sum(n >= 3 for n in peaks)
             for index, peak in enumerate(peaks):
                 self.apply('REPEAT.01', device, self.period, peak, context=str(index))
                 for n in (2, 3, 4):
@@ -174,7 +175,11 @@ class Audit:
                         delta = pressure_delta(
                             self.samples[device], run, prior_steps=6, rotor_band_rpm=1,
                         )
-                        self.apply('OIL.01', device, window, delta)
+                        change = None
+                        if delta is not None:
+                            before = median(self.samples[device][t].pressure for t in run) - delta
+                            change = delta / before if before > 0 else None
+                        self.apply('OIL.01', device, window, change)
                         self.stats['particles_in_run'] += any(
                             (self.samples[device][t].particles or 0) > 0 for t in run
                         )
@@ -183,7 +188,8 @@ class Audit:
                 continue
             device = bucket[0][0]
             difference = median(values)
-            self.apply('WIND.01', device, self.period, difference, context=str(bucket))
+            self.apply('WIND.01', device, self.period, difference, len(values),
+                       context=str(bucket))
             for n in (10, 30, 60):
                 self.stats[f'wind_n{n}'] += len(values) >= n
             other = self.pairs.get((bucket, 'wind'))
@@ -202,7 +208,8 @@ class Audit:
                     self.comparisons.add(bucket)
                     if x < 0 and x < y:
                         self.hits.add(bucket)
-                    self.apply('SECTOR.01', device, self.period, x, y, context=str(bucket))
+                    self.apply('SECTOR.01', device, self.period, x, x - y,
+                               min(len(sector), len(control)), context=str(bucket))
                     self.stats['sector_n30'] += min(len(sector), len(control)) >= 30
 
     def measurements(self) -> None:

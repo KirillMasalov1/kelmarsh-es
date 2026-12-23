@@ -1,9 +1,11 @@
-import type { Asset, Option, Problem, Report, Request, Scope, TaskStatus } from './messages';
+import type { Asset, Option, Problem, Report, Request, Scope, Series, TaskStatus } from './messages';
 
 /** Ошибки API возвращаются как Problem, транспортные сбои отклоняют Promise. */
 export interface Client {
   objects(): Promise<ReadonlyArray<Asset> | Problem>;
   goals(scope: Scope): Promise<ReadonlyArray<Option> | Problem>;
+  channels(object_id: string): Promise<ReadonlyArray<Option> | Problem>;
+  series(scope: Scope, channels: ReadonlyArray<string>): Promise<ReadonlyArray<Series> | Problem>;
   submit(request: Request): Promise<TaskStatus | Problem>;
   retrieve(run_id: string): Promise<TaskStatus | Problem>;
 }

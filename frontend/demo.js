@@ -17,15 +17,17 @@ export function demoClient() {
       fact('f2', object, 'F02.negative_kwh', -1129050, 'kWh', 'partial'), fact('f3', object, 'F02.balance_kwh', 1862020, 'kWh', 'partial'));
     const decision = (id, obj, rule, evidence, reason) => ({ id, check: { goal: 'F02', scope: at(obj) },
       rule: { id: rule[0], version: rule[1], goal: 'F02', requires: [], parameters: [], source }, outcome: 'matched', evidence, reason, follow_up: [] });
-    const all = [['1', 'observation', 'Фактическая мощность выше расчётного ориентира.', 'd1'],
-      ['6', 'observation', 'Поставщик отнёс часть потерь к простою. Требуется сверка с журналом.', 'd2']];
+    const all = [['1', 'observation', 'Турбина выдала больше, чем предсказывала модель.', 'd1'],
+      ['6', 'observation', 'Часть потерь в исходных данных отнесена к простою.', 'd2']];
     const findings = all.filter((x) => farm || x[0] === object).map(([obj, kind, text, d]) => ({ scope: at(obj), kind, text, decision_ids: [d] }));
     return { request, versions: [{ name: 'knowledge', version: 'demo', locator: 'demo' }], metrics, findings,
       decisions: [decision('d1', '1', ['LOSS.R01', '2'], ['f4', 'f5'], 'Сравнение фактической мощности с потенциальной'),
         decision('d2', '6', ['LOSS.R02', '1'], ['f6'], 'Компонента простоя больше нуля')],
       summary: 'Демо-отчёт. Настоящий расчёт появится, когда интерфейс раздаёт сервер проекта.',
       explanations: findings.map(() => 'Значения в основаниях придуманы для примера.'),
-      outcomes: (request.goals.length ? request.goals : ['F02']).map((goal) => ({ check: { goal, scope }, status: goal === 'F02' ? 'exhausted' : 'insufficient' })) };
+      outcomes: (request.goals.length ? request.goals : ['F02']).map((goal) => ({ check: { goal, scope }, status: goal === 'F02' ? 'exhausted' : 'insufficient',
+        answer: goal === 'F02' && farm && year ? ['Недовыработка за период — 2 991,1 МВт·ч.', 'В остальное время выработка была выше модельной, всего на 1 129,1 МВт·ч. Из недовыработки эта энергия не вычтена.']
+          : ['В демо есть только недовыработка всего парка за 2022 год.'] })) };
   };
   return {
     objects: async () => assets,

@@ -9,6 +9,9 @@ async function call(path, options) {
 export const httpClient = {
   objects: () => call('/objects'),
   goals: (s) => call('/goals?' + new URLSearchParams({ object_id: s.object_id, start: s.period.start, end: s.period.end })),
+  channels: (id) => call('/channels?' + new URLSearchParams({ object_id: id })),
+  series: (s, channels) => call('/series?' + new URLSearchParams([['object_id', s.object_id], ['start', s.period.start],
+    ['end', s.period.end], ...channels.map((c) => ['channel', c])])),
   submit: (request) => call('/analyses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) }),
   retrieve: (id) => call('/analyses/' + encodeURIComponent(id)),
 };

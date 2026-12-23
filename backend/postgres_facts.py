@@ -4,14 +4,14 @@ import re
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import cache
 
 import psycopg
 from database.importer.load import mapping
 from database.importer.main import connect
 from knowledge.schema import PASSPORT, header_unit
-from sqlalchemy import DateTime, Float, Select, String, column, create_engine, select, table
+from sqlalchemy import DateTime, Float, Select, String, column, create_engine, func, select, table
 from sqlalchemy import text
 from sqlalchemy.sql.selectable import TableClause
 from sqlalchemy.engine import Connection, Engine
@@ -19,8 +19,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .features import Event
 from .domain import (
-    ContractError, Coverage, Fact, Frame, Metric, Period, Property, Quality, Scope, Source,
-    StorageError,
+    ContractError, Coverage, Fact, Frame, Metric, Period, Point, Property, Quality, Scope,
+    Series, Source, StorageError,
 )
 
 _PASSPORT_FILE = 'Kelmarsh_WT_static.csv'
@@ -328,6 +328,78 @@ def read_facts(connection: Connection, metrics: tuple[Metric, ...]) -> tuple[Fac
                 for year in range(scope.period.start.year, scope.period.end.year + 1):
                     sources[key][year] = source
     return window_facts(scope, keys, rows, sources)
+
+
+def series_step(period: Period, limit: int = 360) -> timedelta:
+    """Подобрать шаг графика: кратный десяти минутам и не более limit отрезков."""
+    base = timedelta(seconds=600)
+    windows = (period.end - period.start) // base
+    return base * max(1, -(-windows // limit))
+
+
+def series_points(
+    period: Period, step: timedelta, rows: Mapping[datetime, tuple], years: Sequence[int],
+) -> tuple[Point, ...]:
+    """Разложить агрегаты по сетке периода, не заполняя пропуски значениями.
+
+    Args:
+        period: Окно [start, end) на десятиминутной сетке UTC.
+        step: Длина отрезка графика, последний отрезок может быть короче.
+        rows: Начало отрезка → (среднее, минимум, максимум, число значений).
+        years: Годы с загруженным архивом канала.
+    """
+    points = []
+    start = period.start
+    while start < period.end:
+        expected = (min(start + step, period.end) - start) // timedelta(seconds=600)
+        value, minimum, maximum, count = rows.get(start, (None, None, None, 0))
+        if count:
+            quality = Quality.VALID if count >= expected else Quality.PARTIAL
+        else:
+            quality = Quality.MISSING if start.year in years else Quality.NOT_LOADED
+        points.append(Point(start, value, minimum, maximum, count, quality))
+        start += step
+    return tuple(points)
+
+
+def read_series(connection: Connection, scope: Scope, keys: Sequence[str]) -> tuple[Series, ...]:
+    """Прочитать средние, минимумы и максимумы каналов одного устройства по отрезкам.
+
+    Raises:
+        ContractError: неизвестный канал.
+    """
+    if any(key not in _channels() for key in keys):
+        raise ContractError('Неизвестный канал')
+    step = series_step(scope.period)
+    sources = _archive_sources(
+        _scada_archives(connection), _finished_imports(connection), keys, scope.object_id,
+    )
+    instruments = connection.get_execution_options().get('archive_cache', {}).get('instruments', {})
+    result = []
+    for key in keys:
+        group, unit = _channels()[key]
+        table_name, _, name = key.partition('.')
+        measurements = _measurement_table(table_name)
+        value = measurements.c[name]
+        bucket = func.date_bin(step, measurements.c.measured_at, scope.period.start)
+        query = (
+            select(bucket, func.avg(value), func.min(value), func.max(value), func.count(value))
+            .where(
+                measurements.c.device_id == scope.object_id,
+                measurements.c.measured_at >= scope.period.start,
+                measurements.c.measured_at < scope.period.end,
+            )
+            .group_by(bucket)
+        )
+        rows = {start: tuple(rest) for start, *rest in connection.execute(query)}
+        years = set(sources[key])
+        if group in ('meter', 'pmu') and group in instruments:
+            years = set(range(scope.period.start.year, scope.period.end.year + 1))
+        result.append(Series(
+            key, unit, int(step.total_seconds()),
+            series_points(scope.period, step, rows, years),
+        ))
+    return tuple(result)
 
 
 def _connect() -> psycopg.Connection:

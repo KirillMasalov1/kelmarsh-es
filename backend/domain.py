@@ -205,11 +205,14 @@ class Outcome:
     insufficient — не хватает данных,
     conflict — основания противоречат друг другу, exhausted — проверки
     пройдены, но причина не доказана. Ограничения возможны при любом итоге.
+    answer — готовый ответ: первая строка отвечает на вопрос, остальные уточняют.
+    Пустой answer означает, что для цели ответ словами не составляется.
     """
 
     check: Check
     status: Literal['resolved', 'partial', 'insufficient', 'conflict', 'exhausted']
     cause: Literal['confirmed', 'supported', 'unconfirmed', 'conflict', 'no_deviation', None] = None
+    answer: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,6 +266,33 @@ class Option:
 
     id: str
     title: str
+    audience: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Point:
+    """Среднее и границы канала в одном отрезке времени, начинающемся в start.
+
+    count — сколько десятиминутных значений вошло в отрезок. Без значений
+    value, minimum и maximum равны None, а quality объясняет причину.
+    """
+
+    start: datetime
+    value: float | None
+    minimum: float | None
+    maximum: float | None
+    count: int
+    quality: Quality
+
+
+@dataclass(frozen=True, slots=True)
+class Series:
+    """Ряд одного канала за период с равным шагом, для графиков."""
+
+    key: str
+    unit: str | None
+    step_seconds: int
+    points: tuple[Point, ...]
 
 
 @dataclass(frozen=True, slots=True)

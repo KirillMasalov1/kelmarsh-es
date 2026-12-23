@@ -93,6 +93,8 @@ class Goal:
     outputs: tuple[str, ...] = ()
     alternatives: tuple[Alternative, ...] = ()
     version: int = 1
+    # Для кого вопрос показывается в интерфейсе. Это не права доступа.
+    audience: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +196,7 @@ class Bundle:
     hypotheses: tuple[Hypothesis, ...] = ()
     schema: Schema | None = None
     execution: tuple[Execution, ...] = ()
+    messages: tuple[tuple[str, str], ...] = ()
 
 
 class KnowledgeLoader(Protocol):

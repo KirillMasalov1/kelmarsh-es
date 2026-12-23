@@ -93,5 +93,65 @@ summary.link{display:inline-block;line-height:44px}
 .answer-caption{flex-basis:100%}
 .question-result{overflow-wrap:anywhere;margin:26px 0}
 .question-result .meaning{color:var(--mute);margin:12px 0}
-.question-result .advice{margin-top:14px}
+.question-result .advice{margin:16px 0;padding:12px 16px;border-left:3px solid var(--gold);background:color-mix(in srgb,var(--gold) 10%,transparent)}
+.answer-lead{font-size:24px;line-height:1.35;margin:12px 0;max-width:46ch}
+.answer-details{margin:0 0 12px;padding-left:20px;line-height:1.6;max-width:80ch}
+.proof{border-top:1px solid var(--rule);padding:10px 0}.proof p{margin:0}
+.audit{margin-top:28px;border-top:1px solid var(--rule);padding-top:8px}
 @media(max-width:600px){.answer-line span{flex-basis:100%}.question-result{padding-right:0}}
+
+/* Окна ролей. */
+.roles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding-top:22px}
+.role{min-height:76px;text-align:left;padding:12px 18px;border:2px solid var(--rule);border-radius:10px;background:none;color:var(--ink);font:500 15px 'Golos Text',system-ui,sans-serif;cursor:pointer}
+.role b{display:block;font:700 28px 'Cormorant Garamond',Georgia,serif}
+.role[aria-pressed=true]{border-color:var(--gold);box-shadow:0 0 18px color-mix(in srgb,var(--gold) 45%,transparent)}
+.workspace{padding-top:28px}
+.workspace .sub{padding-bottom:4px}
+.hint{color:var(--mute);font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.chip{min-height:40px;padding:6px 12px;border:1px solid var(--rule);border-radius:20px;background:none;color:var(--ink);font:500 14px 'Golos Text',system-ui,sans-serif;cursor:pointer}
+.chart{position:relative;margin:0 0 18px}
+.chart figcaption{font-weight:500}
+.chart svg{display:block;overflow:visible;user-select:none;touch-action:pan-y}
+.chart text{fill:var(--mute);font-size:12px}
+.gridline{stroke:var(--rule);stroke-width:1}
+.cross{stroke:var(--mute);stroke-width:1;pointer-events:none}
+.selection{fill:var(--gold);opacity:.18}
+.trace{fill:none;stroke:var(--cold);stroke-width:2;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.band{fill:var(--cold);opacity:.18}
+.dot{fill:var(--cold)}
+.tip{position:absolute;top:24px;width:180px;padding:6px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--ground);font-size:13px;pointer-events:none}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:12px}
+.tile{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:14px;border:1px solid var(--gold);border-radius:12px;background:none;color:var(--ink);font:500 15px 'Golos Text',system-ui,sans-serif;cursor:pointer;animation:shimmer 3s ease-in-out infinite alternate}
+.tile strong{font-size:44px;line-height:1.1;color:var(--gold)}
+.tile svg{width:100%;height:50px}
+.tile[aria-pressed=true]{background:color-mix(in srgb,var(--gold) 16%,transparent)}
+.tile.best{border-width:3px}
+@keyframes shimmer{from{box-shadow:0 0 4px color-mix(in srgb,var(--gold) 20%,transparent)}to{box-shadow:0 0 26px color-mix(in srgb,var(--gold) 75%,transparent)}}
+.glow{animation:glow 3s ease-in-out infinite alternate}
+@keyframes glow{to{text-shadow:0 0 18px var(--gold)}}
+.rain{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:5}
+@media (prefers-reduced-motion:reduce){.tile,.glow{animation:none}}
+@media (max-width:600px){.roles{grid-template-columns:1fr}}
+
+/* Помесячная выработка в ответе. */
+.months{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:18px 28px;margin:12px 0}
+.months figure{margin:0;min-width:0}
+.months figcaption{font-weight:500;padding-bottom:6px}
+.bars{display:flex;align-items:flex-end;gap:2px;border-bottom:1px solid var(--rule)}
+.bars div{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end}
+.bars span{font-size:11px;color:var(--mute)}
+.bars i{display:block;width:100%;max-width:24px;background:var(--cold);border-radius:4px 4px 0 0}
+.bars small{font-size:11px;color:var(--mute);line-height:2}
+.bars .gap i{opacity:.45}
+@media (max-width:600px){.months{grid-template-columns:1fr}.bars span{display:none}}
+.workspace .tiles{margin-bottom:18px}
+
+/* Ответ сразу под формой. Высота держит индикатор на месте, пока идёт расчёт. */
+#result{padding-top:24px;padding-bottom:24px}
+.loading{display:flex;align-items:center;gap:24px;min-height:220px}
+.loader{position:relative;flex:none;width:84px;height:84px;animation:spin 1.6s linear infinite}
+.loader i{position:absolute;left:50%;bottom:50%;width:8px;height:42px;margin-left:-4px;border-radius:8px 8px 3px 3px;background:var(--gold);transform-origin:50% 100%}
+.loader i:nth-child(2){transform:rotate(120deg)}.loader i:nth-child(3){transform:rotate(240deg)}
+@media (prefers-reduced-motion:reduce){.loader{animation:none}}
+.link.inline{min-height:0;font:inherit;color:var(--gold);text-align:left}

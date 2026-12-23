@@ -2,40 +2,33 @@
 F01: {required: [F01.observed_mwh]}
 F02: {required: [F02.balance_kwh], explanation: true}
 F03: {required: [F03.rank_changes, F03.shared_leaders]}
-F04: {required: [F04.unknown_ends]}
-F05:
-  required: [F05.union_seconds]
+F04:
+  required: [F04.records]
   limitations:
-    zero.intervals: В доступных записях закрытые Stop не найдены.
-F06:
-  required: [F06.group_count]
-  limitations:
-    zero.group_count: В доступном журнале нет групп, отвечающих условиям сравнения связи.
+    always: Полнота журнала неизвестна. Пропущенные записи по нему не обнаружить.
+F05: {required: [F05.union_seconds]}
+F06: {required: [F06.group_count]}
 F07:
   required: [F07.deficit_kw]
   explanation: true
   limitations:
-    always: Само отставание не устанавливает достаточность ветра или причину снижения.
-F08:
-  required: [F08.repeated_types]
-  limitations:
-    zero.repeated_types: В доступных записях повторяющихся типов закрытых Stop не найдено.
+    always: Отставание посчитано от модельной мощности, заметным считается провал больше 10 % номинала. Причину и достаточность ветра оно не доказывает.
+F08: {required: [F08.repeated_types]}
 F09:
   required: [F09.comparable_hours]
   limitations:
-    zero.comparable_hours: Недостаточно рабочих аналогов на совпадающих метках.
+    zero.comparable_hours: Не с чем сравнить. Соседние турбины не работали в похожем режиме.
 F10:
   required: [F10.pressure_delta]
   limitations:
-    missing.pressure_delta: Для эпизода нет сопоставимой пары измерений давления. Проверьте предшествующий час и обороты.
+    missing.pressure_delta: Давление сравнить не с чем. За час до нагрева обороты были другими или данных нет.
 F11: {required: [F11.median_delta]}
 F12: {required: [F12.sector_delta, F12.control_delta]}
 F13:
   required: [F13.common, F13.difference_kwh]
   limitations:
-    zero.common: Проверьте экспорт счётчика и всех турбин на совпадающих метках UTC.
+    zero.common: Нет ни одного интервала, где есть показания счётчика и всех турбин.
 F14:
   required: [F14.present, F14.expected]
   limitations:
     channel.turbine_measurements.lost_kwh: ограничена сумма Total
-    present.journal_records: Есть записи журнала. Полнота событий по числу строк не определяется.

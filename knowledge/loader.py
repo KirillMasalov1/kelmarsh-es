@@ -195,8 +195,10 @@ def _build(root: Path, manifest: dict, source: Source) -> Bundle:
         for hypothesis, key in plan.confirmations:
             require(hypothesis in hypotheses_by_goal[plan.goal] and key in emitted,
                     f'Неизвестное основание подтверждения {plan.goal}')
+    messages = tuple((nonempty_text(message), nonempty_text(title)) for message, title
+                     in read_mapping(root / 'events/messages.yaml').items())
     return Bundle(source, (*frames, park, *instances), tuple(edges), channels, search.goals,
-                  productions, search.hypotheses, layout, execution)
+                  productions, search.hypotheses, layout, execution, messages)
 
 
 class YamlKnowledgeLoader:
