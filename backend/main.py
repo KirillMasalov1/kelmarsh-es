@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from functools import partial
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -11,8 +12,10 @@ from fastapi.responses import JSONResponse
 from knowledge.loader import load_bundle
 from .api import problem_response, router
 from .calculations import validate_operations
+from .catalog import Catalog
 from .domain import Problem
-from .tasks import AnalysisQueue
+from .postgres_facts import worker_database
+from .tasks import AnalysisQueue, CatalogCache, load_catalog
 
 
 @asynccontextmanager
@@ -35,10 +38,20 @@ async def invalid_request(request: Request, error: RequestValidationError) -> JS
     return problem_response(Problem('invalid', 'Проверьте формат запроса'))
 
 
-def create_app(queue: AnalysisQueue | None = None) -> FastAPI:
-    """Собрать приложение с изолированной очередью для сервера или теста."""
+def read_catalog(app: FastAPI) -> Catalog:
+    """Собрать каталог процесса HTTP и сразу закрыть соединения с БД."""
+    database = worker_database()
+    try:
+        return load_catalog(app.state.bundle, database)
+    finally:
+        database.dispose()
+
+
+def create_app(queue: AnalysisQueue | None = None, catalog: CatalogCache | None = None) -> FastAPI:
+    """Собрать приложение с изолированной очередью и каталогом для сервера или теста."""
     app = FastAPI(title='Kelmarsh ES', lifespan=lifespan)
     app.state.queue = queue or AnalysisQueue()
+    app.state.catalog = catalog or CatalogCache(partial(read_catalog, app))
     app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(router)
     return app

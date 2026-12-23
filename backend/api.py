@@ -1,13 +1,17 @@
-"""HTTP v1. Проверка входа и доступ к временным задачам."""
+"""HTTP v1. Проверка входа, списки выбора и доступ к временным задачам."""
 
+import logging
 from dataclasses import asdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Request as HttpRequest
 from fastapi.responses import JSONResponse
 
-from .domain import Mode, Problem, Request, TaskStatus
+from .catalog import Catalog
+from .domain import (
+    ContractError, Mode, Option, Period, Problem, Request, Scope, StorageError, TaskStatus,
+)
 
 router = APIRouter(prefix='/v1')
 
@@ -16,6 +20,51 @@ def problem_response(problem: Problem) -> JSONResponse:
     """Вернуть единый формат ошибок, возникших до запуска экспертизы."""
     codes = {'invalid': 422, 'duplicate': 409, 'not_found': 404, 'unavailable': 503}
     return JSONResponse(asdict(problem), status_code=codes[problem.code])
+
+
+def valid_period(period: Period) -> bool:
+    """Проверить границы UTC на десятиминутной сетке и положительную длительность."""
+    # Сравнение дат идёт после проверки пояса: смесь naive и aware вызвала бы TypeError.
+    return all(
+        bound.utcoffset() == timedelta(0) and bound.minute % 10 == 0
+        and bound.second == 0 and bound.microsecond == 0
+        for bound in (period.start, period.end)
+    ) and period.start < period.end
+
+
+async def request_catalog(http: HttpRequest) -> Catalog | JSONResponse:
+    """Получить каталог процесса или ответ unavailable без внутренних подробностей."""
+    try:
+        return await http.app.state.catalog.get()
+    except (StorageError, ContractError):
+        logging.exception('Каталог объектов недоступен')
+        return problem_response(Problem('unavailable', 'Каталог объектов недоступен'))
+
+
+@router.get('/objects', response_model=tuple[Option, ...], responses={503: {'model': Problem}})
+async def objects(http: HttpRequest) -> tuple[Option, ...] | JSONResponse:
+    """Перечислить парк и устройства, доступные для выбора."""
+    catalog = await request_catalog(http)
+    return catalog if isinstance(catalog, JSONResponse) else catalog.objects()
+
+
+@router.get('/goals', response_model=tuple[Option, ...], responses={
+    code: {'model': Problem} for code in (404, 422, 503)
+})
+async def goals(
+    object_id: str, start: datetime, end: datetime, http: HttpRequest,
+) -> tuple[Option, ...] | JSONResponse:
+    """Перечислить цели целевого режима, применимые к объекту выбранного периода."""
+    period = Period(start, end)
+    if not object_id.strip() or not valid_period(period):
+        return problem_response(Problem('invalid', 'Проверьте объект и период UTC'))
+    catalog = await request_catalog(http)
+    if isinstance(catalog, JSONResponse):
+        return catalog
+    try:
+        return catalog.goals(Scope(object_id, period))
+    except ContractError:
+        return problem_response(Problem('not_found', 'Объект отсутствует в каталоге'))
 
 
 @router.post('/analyses', status_code=202, response_model=TaskStatus, responses={
@@ -28,13 +77,7 @@ async def submit(request: Request, http: HttpRequest) -> TaskStatus | JSONRespon
             raise ValueError
     except ValueError:
         return problem_response(Problem('invalid', 'Ожидается канонический UUID'))
-    period = request.scope.period
-    valid_bounds = all(
-        bound.utcoffset() == timedelta(0) and bound.minute % 10 == 0
-        and bound.second == 0 and bound.microsecond == 0
-        for bound in (period.start, period.end)
-    )
-    if not valid_bounds or period.start >= period.end:
+    if not valid_period(request.scope.period):
         return problem_response(Problem('invalid', 'Некорректный период UTC'))
     if (not request.scope.object_id.strip() or
             bool(request.goals) != (request.mode == Mode.TARGETED) or

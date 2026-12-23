@@ -17,8 +17,8 @@ POST /v1/analyses с уникальным UUID, объектом «1», окно
 | Модуль | Вход → выход и ответственность | Готовность |
 |---|---|---|
 | [main](main.py) | create_app → FastAPI. lifespan проверяет Bundle и управляет очередью | Работает |
-| [api](api.py) | submit и retrieve возвращают TaskStatus или Problem | Работает для задач |
-| [tasks](tasks.py) | AnalysisQueue хранит статусы, process_request передаёт Request в run_analysis. Недоступная БД даёт Problem unavailable | Пул, таймер и ресурсы процесса работают |
+| [api](api.py) | submit и retrieve возвращают TaskStatus или Problem, objects и goals — Option[] | Работает |
+| [tasks](tasks.py) | AnalysisQueue хранит статусы, process_request передаёт Request в run_analysis, CatalogCache даёт каталог процессу HTTP. Недоступная БД даёт Problem unavailable | Пул, таймер, ресурсы и каталог работают |
 | [domain](domain.py) | Неизменяемые сообщения между модулями | Типы определены |
 | [postgres_facts](postgres_facts.py) | Engine → снимок. Паспорта → Frame, пакет Metric → Fact по десятиминутным окнам | Каналы турбин, PMU и счётчика, журнал, метаданные на снимок |
 | [catalog](catalog.py) | build_catalog объединяет Bundle и паспорта. Catalog разрешает связи, классы, цели и продукции | Работает |

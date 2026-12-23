@@ -1,4 +1,4 @@
-"""Ограниченная очередь одного HTTP-процесса и отдельный процесс экспертизы."""
+"""Ограниченная очередь и каталог HTTP-процесса, отдельный процесс экспертизы."""
 
 import asyncio
 import logging
@@ -7,6 +7,7 @@ from concurrent.futures import ProcessPoolExecutor
 from functools import cache
 from multiprocessing import get_context
 
+from knowledge.definitions import Bundle
 from knowledge.loader import load_bundle
 from sqlalchemy.engine import Engine
 
@@ -17,15 +18,42 @@ from .engine import run_analysis
 from .postgres_facts import read_assets, read_snapshot, worker_database
 
 
+def load_catalog(bundle: Bundle, database: Engine) -> Catalog:
+    """Прочитать паспорта в едином снимке и собрать каталог для процесса."""
+    with read_snapshot(database) as connection:
+        assets = read_assets(connection)
+    return build_catalog(bundle, assets)
+
+
 @cache
 def worker_resources() -> tuple[Catalog, Engine]:
     """Подготовить локальные ресурсы при первой задаче дочернего процесса."""
     bundle = load_bundle()
     validate_operations(bundle)
     database = worker_database()
-    with read_snapshot(database) as connection:
-        assets = read_assets(connection)
-    return build_catalog(bundle, assets), database
+    return load_catalog(bundle, database), database
+
+
+class CatalogCache:
+    """Каталог HTTP-процесса. Читается из БД при первом обращении, сбой не запоминается.
+
+    Список объектов и целей не должен ждать рабочий процесс, поэтому процесс HTTP
+    держит собственный каталог. Чтение выполняется в потоке под блокировкой,
+    чтобы одновременные запросы не читали паспорта повторно. Каталог неизменен
+    до перезапуска сервера, как и знания.
+    """
+
+    def __init__(self, load: Callable[[], Catalog]) -> None:
+        self._load = load
+        self._lock = asyncio.Lock()
+        self._catalog: Catalog | None = None
+
+    async def get(self) -> Catalog:
+        """Вернуть каталог или пробросить StorageError и ContractError чтения."""
+        async with self._lock:
+            if self._catalog is None:
+                self._catalog = await asyncio.to_thread(self._load)
+            return self._catalog
 
 
 class CatalogBuildError(RuntimeError):

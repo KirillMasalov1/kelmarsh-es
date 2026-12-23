@@ -6,12 +6,12 @@
 
 | Метод и путь | Вход | Успех |
 |---|---|---|
-| GET /v1/objects | — | Option[] |
-| GET /v1/goals | query object_id, start, end | Option[] |
+| GET /v1/objects | — | Option[]: парк и устройства. Узлы моделей пока не входят |
+| GET /v1/goals | query object_id, start, end | Option[]: цели целевого режима для класса объекта |
 | POST /v1/analyses | JSON Request | TaskStatus, 202 |
 | GET /v1/analyses/{run_id} | ID | TaskStatus |
 
-Работают два маршрута analyses. Для objects и goals пока согласован только контракт.
+Работают все четыре маршрута. Списки читают каталог из БД при первом обращении и не ждут расчёта. Для goals период проверяется как в POST: UTC, сетка 10 минут, start меньше end. Неизвестный объект даёт not_found, плохие параметры invalid, недоступная БД unavailable. Повторите запрос, когда БД станет доступна, сбой не запоминается.
 Пока статус pending или running, повторять GET. При completed показать report,
 при failed показать error и прекратить опрос. Для F02 с загруженной БД ожидается completed.
 Стартовые настройки ограничивают очередь и результаты суммарно 32 записями.
