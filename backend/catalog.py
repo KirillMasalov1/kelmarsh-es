@@ -7,7 +7,8 @@ from datetime import date, datetime
 from knowledge.definitions import Bundle, Goal, Model, Production, Schema
 
 from .domain import (
-    Check, ContractError, Frame, Mode, Option, Property, Relation, Rule, Scope, Slot, Source,
+    Asset, Check, ContractError, Frame, Mode, Option, Property, Relation, Rule, Scope, Slot,
+    Source,
 )
 
 _VALUE_TYPES = {
@@ -121,16 +122,24 @@ class Catalog:
         except KeyError:
             raise ContractError(f'Неизвестная цель {goal_id}') from None
 
-    def objects(self) -> tuple[Option, ...]:
-        """Перечислить парк и его устройства для выбора пользователем.
+    def objects(self) -> tuple[Asset, ...]:
+        """Перечислить парк, устройства и их узлы для выбора пользователем.
 
-        Парк идёт первым, затем устройства в порядке паспортов. Узлы моделей
-        не входят: их выбор потребует иерархии, которой нет в Option.
+        Парк идёт первым, затем устройства в порядке паспортов, за каждым —
+        его узлы. Родитель всегда стоит раньше своих частей.
         """
         farm = self.frame(self.incoming('Farm', 'INSTANCE_OF')[0].subject)
-        devices = [self.frame(edge.subject) for edge in self.incoming(farm.id, 'PART_OF')]
-        return (Option(farm.id, _title(farm, 'name')),
-                *(Option(device.id, _title(device, 'title')) for device in devices))
+        titles = dict(self.bundle.schema.titles)
+        options = [Asset(farm.id, _title(farm, 'name'), None, self.classes(farm.id)[0])]
+        for frame in self.assets:
+            parent = self.relations(frame.id, 'PART_OF')[0].target
+            class_id = self.classes(frame.id)[0]
+            title = _title(frame, 'title')
+            if class_id in titles:
+                position = _title(frame, 'position')
+                title = titles[class_id] + ('' if position == frame.id else f' {position}')
+            options.append(Asset(frame.id, title, parent, class_id))
+        return tuple(options)
 
     def goals(self, scope: Scope) -> tuple[Option, ...]:
         """Перечислить цели, доступные пользователю для объекта в целевом режиме.

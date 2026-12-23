@@ -7,7 +7,7 @@ from functools import cache
 
 from backend.catalog import Catalog, build_catalog
 from backend.domain import (
-    Check, ContractError, Coverage, Fact, Frame, Memory, Mode, Option, Period, Property, Quality,
+    Asset, Check, ContractError, Coverage, Fact, Frame, Memory, Mode, Period, Property, Quality,
     Relation, Scope, Source,
 )
 from backend.evaluator import RuleEvaluator
@@ -197,11 +197,20 @@ class CatalogTests(unittest.TestCase):
     def test_options(self) -> None:
         """Список объектов начинается с парка, цели соответствуют классу объекта."""
         cat = catalog()
-        self.assertEqual(cat.objects(), (
-            Option('farm/kelmarsh', 'Kelmarsh'), Option('1', 'Устройство 1'),
-            Option('2', 'Устройство 2'), Option('Grid_Meter', 'Устройство Grid_Meter'),
-            Option('PMU', 'Устройство PMU'),
-        ))
+        options = cat.objects()
+        by_id = {option.id: option for option in options}
+        self.assertEqual(options[0], Asset('farm/kelmarsh', 'Kelmarsh', None, 'Farm'))
+        self.assertEqual([option.id for option in options if option.parent == 'farm/kelmarsh'],
+                         ['1', '2', 'Grid_Meter', 'PMU'])
+        self.assertEqual(by_id['1'], Asset('1', 'Устройство 1', 'farm/kelmarsh', 'MM92'))
+        self.assertEqual(by_id['1/drivetrain/gearbox'],
+                         Asset('1/drivetrain/gearbox', 'Редуктор', '1/drivetrain', 'Gearbox'))
+        self.assertEqual(by_id['2/rotor/blade/B'].title, 'Лопасть B')
+        seen = set()
+        for option in options:
+            self.assertTrue(option.parent is None or option.parent in seen, option.id)
+            seen.add(option.id)
+        self.assertEqual(len(seen), len(cat.assets) + 1)
         window = Period(START, START + timedelta(minutes=10))
         turbine_goals = {option.id: option.title for option in cat.goals(Scope('1', window))}
         self.assertEqual(turbine_goals['F02'], 'Недовыработка и возможные объяснения')

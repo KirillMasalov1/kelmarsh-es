@@ -40,6 +40,25 @@ models:
   MM92: {manufacturer: Senvion, model: MM92, base: Turbine}
 farm: {id: farm/kelmarsh, name: Kelmarsh}
 
+# Названия узлов для выбора пользователем. Позиция добавляется после названия.
+titles:
+  Rotor: Ротор
+  Hub: Ступица
+  Blade: Лопасть
+  PitchSystem: Система шага лопастей
+  MotorAxis: Ось привода
+  Drivetrain: Силовая передача
+  Shaft: Вал
+  Gearbox: Редуктор
+  Lubrication: Система смазки
+  Generator: Генератор
+  Nacelle: Гондола
+  YawSystem: Система поворота гондолы
+  Converter: Преобразователь
+  Transformer: Трансформатор
+  ControlSystem: Система управления
+  Tower: Башня
+
 # Имена позиций относительно непосредственного владельца.
 parts:
   MM92:

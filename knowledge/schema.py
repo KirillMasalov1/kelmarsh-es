@@ -28,7 +28,7 @@ PASSPORT = {
 
 def class_ancestors(classes: dict) -> dict[str, tuple[str, ...]]:
     """Построить цепочки наследования от класса до корня включительно."""
-    check_fields(classes, 'version parents devices models farm parts positions')
+    check_fields(classes, 'version parents devices models farm parts positions titles')
     parents = classes['parents']
     graph = {}
     for name, parent in parents.items():
@@ -256,6 +256,7 @@ def build_models(
             for segment, child in parts.get(owner, {}).items():
                 require('/' not in nonempty_text(segment) and 'Component' in ancestors_by_class[child],
                         f'Неверная часть {segment}')
+                nonempty_text(classes['titles'].get(child))
                 for position in classes['positions'].get(child, [None]):
                     key = '/'.join(part for part in (path, segment, position) if part)
                     require(key not in nodes, f'Повтор пути {key}')

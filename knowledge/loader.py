@@ -183,7 +183,7 @@ def _build(root: Path, manifest: dict, source: Source) -> Bundle:
     edges.extend(Relation(channel.key, 'INSTANCE_OF', 'Signal', channel.source)
                  for channel in channels)
     layout = Schema(tuple(classes['devices'].items()), models, attributes, calculations,
-                    estimates, step, pilots)
+                    estimates, step, pilots, tuple(classes['titles'].items()))
     execution = _execution(
         root, plans, goal_ids, set(ancestors), channel_keys, by_name, productions,
     )

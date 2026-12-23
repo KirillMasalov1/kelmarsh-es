@@ -157,6 +157,7 @@ class Schema:
     provider_estimates: tuple[str, ...]
     step_seconds: int
     pilots: tuple[str, ...]
+    titles: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

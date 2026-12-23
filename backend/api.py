@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from .catalog import Catalog
 from .domain import (
-    ContractError, Mode, Option, Period, Problem, Request, Scope, StorageError, TaskStatus,
+    Asset, ContractError, Mode, Option, Period, Problem, Request, Scope, StorageError, TaskStatus,
 )
 
 router = APIRouter(prefix='/v1')
@@ -41,9 +41,9 @@ async def request_catalog(http: HttpRequest) -> Catalog | JSONResponse:
         return problem_response(Problem('unavailable', 'Каталог объектов недоступен'))
 
 
-@router.get('/objects', response_model=tuple[Option, ...], responses={503: {'model': Problem}})
-async def objects(http: HttpRequest) -> tuple[Option, ...] | JSONResponse:
-    """Перечислить парк и устройства, доступные для выбора."""
+@router.get('/objects', response_model=tuple[Asset, ...], responses={503: {'model': Problem}})
+async def objects(http: HttpRequest) -> tuple[Asset, ...] | JSONResponse:
+    """Перечислить парк, устройства и узлы, доступные для выбора."""
     catalog = await request_catalog(http)
     return catalog if isinstance(catalog, JSONResponse) else catalog.objects()
 
