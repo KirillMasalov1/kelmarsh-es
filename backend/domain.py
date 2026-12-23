@@ -231,6 +231,7 @@ class Outcome:
     cause: Literal['confirmed', 'supported', 'unconfirmed', 'conflict', 'no_deviation', None] = None
     answer: tuple[str, ...] = ()
     verifications: tuple[Verification, ...] = ()
+    verdict: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

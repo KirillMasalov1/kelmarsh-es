@@ -138,7 +138,9 @@ class EngineTests(unittest.TestCase):
         self.assertEqual({item.status for item in stops}, {'confirmed', 'conflict', 'insufficient'})
         self.assertEqual(sum(item.count for item in stops), 3)
         self.assertEqual(outcome.cause, 'conflict')
-        self.assertTrue(any('1 из 3' in line for line in outcome.answer))
+        self.assertIn('противоречия', outcome.verdict[0])
+        self.assertTrue(any('1 из 3' in line for line in outcome.verdict))
+        self.assertTrue(outcome.verdict[-1].startswith('Следующий шаг'))
         self.assertFalse(any('Причина подтверждена' in item.text for item in report.findings))
         for item in stops:
             self.assertIn(item.decision_id, {decision.id for decision in report.decisions})

@@ -168,3 +168,7 @@ summary.link{display:inline-block;line-height:44px}
 .review-row{margin:8px 0 16px;padding-left:14px;border-left:2px solid var(--rule);max-width:84ch}
 .review-row details{border:0}
 .device-reviews{padding-left:12px}
+
+.verdict{margin:22px 0;padding:16px 20px;border-left:4px solid var(--gold);background:color-mix(in srgb,var(--gold) 9%,transparent);line-height:1.55}
+.verdict h4{margin:0 0 8px;color:var(--gold);font-size:21px}
+.verdict p{margin:8px 0 0}

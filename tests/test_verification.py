@@ -4,7 +4,7 @@ import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from backend.answers import compose_answer
+from backend.answers import compose_answer, compose_verdict
 from backend.catalog import build_catalog
 from backend.domain import Check, Fact, Metric, Period, Scope, Source
 from backend.engine import infer
@@ -60,6 +60,9 @@ class VerificationTests(unittest.TestCase):
             self.assertEqual(review.status, expected)
             self.assertEqual(review.example.period.start, START + 6 * STEP)
             self.assertEqual(review.unit, 'episode')
+            lead = compose_verdict(memory.outcomes[0])[0]
+            self.assertIn({'supported': 'свидетельства', 'against': 'не получила',
+                           'insufficient': 'недостаточно'}[expected], lead)
 
     def test_sector(self) -> None:
         """При равной мощности решающее условие правила не читает размер выборки."""

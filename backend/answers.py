@@ -619,23 +619,58 @@ def compose_answer(outcome: Outcome, memory: Memory) -> tuple[str, ...]:
     показывает показатели и выводы правил.
     """
     composer = ANSWERS.get(outcome.check.goal)
-    lines = composer(Facts(outcome, memory)) if composer else []
+    return tuple(composer(Facts(outcome, memory))) if composer else ()
+
+
+def compose_verdict(outcome: Outcome) -> tuple[str, ...]:
+    """Свести версии по всем машинам, считая каждую группу только внутри своей версии."""
     reviews = outcome.verifications
-    if reviews and reviews[0].unit == 'interval':
-        priority = ('conflict', 'confirmed', 'supported', 'insufficient', 'against', 'refuted',
-                    'unchecked')
-        main = min(reviews, key=lambda item: (priority.index(item.status), -item.count))
-        device = main.example.object_id
-        total = sum(item.count for item in reviews if item.hypothesis == main.hypothesis
-                    and item.example.object_id == device)
-        lines.append(f'Турбина {device}. {main.reason} Таких меток — {main.count} из {total}. '
-                     f'Первый пример — {moment(main.example.period.start)} UTC.')
-        supported = [item for item in reviews if item.status == 'supported'
-                     and item.hypothesis != main.hypothesis
-                     and item.example.object_id == device]
-        if supported:
-            additional = max(supported, key=lambda item: item.count)
-            lines.append(f'На этой же машине есть и другие признаки. {additional.reason} '
-                         f'Таких меток — {additional.count} из {total}.')
-        lines.append(f'Следующий шаг. {main.next_step}')
+    if not reviews:
+        if outcome.cause == 'no_deviation':
+            return ('Отклонений вниз за выбранный период нет. Проверять причины не требуется.',)
+        if outcome.cause == 'confirmed':
+            return ('Причина подтверждена по критерию проверки за период.',)
+        if outcome.cause == 'conflict':
+            return ('Данные противоречивы. Сначала сверьте исходные измерения.',)
+        if outcome.cause:
+            return ('Недостаточно оснований для вывода о причине. Проверьте покрытие данных.',)
+        return ()
+
+    priority = ('conflict', 'confirmed', 'supported', 'insufficient', 'against', 'refuted',
+                'unchecked')
+    main = min(reviews, key=lambda item: (priority.index(item.status), -item.count))
+    if outcome.cause == 'conflict' or main.status == 'conflict':
+        conclusion = 'Есть противоречия. Вывод по спорным наблюдениям отложен до сверки данных.'
+    elif outcome.cause == 'confirmed':
+        conclusion = 'Причина подтверждена по критерию проверки за период.'
+    elif main.unit != 'interval':
+        if main.status == 'supported':
+            conclusion = 'Есть свидетельства связи. Причинность не установлена.'
+        elif all(item.status == 'insufficient' for item in reviews):
+            conclusion = 'Оценить связь пока невозможно. Сопоставимых данных недостаточно.'
+        else:
+            conclusion = 'В доступных сравнениях версия не получила поддержки.'
+    elif main.status == 'confirmed':
+        conclusion = ('Остановка ротора подтверждена на уровне измерений. '
+                      'Причина потерь за весь период не установлена.')
+    elif main.status == 'supported':
+        conclusion = 'Есть косвенные свидетельства. Установить причину за весь период пока нельзя.'
+    else:
+        conclusion = 'Ни одна из проверенных версий не получила достаточной поддержки.'
+
+    lines = [conclusion]
+    groups = defaultdict(list)
+    for item in reviews:
+        groups[item.hypothesis].append(item)
+    for items in groups.values():
+        total = sum(item.count for item in items)
+        decisive = [item for item in items if item.status in ('conflict', 'confirmed', 'supported')]
+        chosen = (min(decisive, key=lambda item: (priority.index(item.status), -item.count))
+                  if decisive else max(items, key=lambda item: item.count))
+        count = sum(item.count for item in items if item.reason == chosen.reason)
+        unit = {'interval': 'меток', 'episode': 'эпизодов', 'comparison': 'сравнений'}[chosen.unit]
+        lines.append(f'{chosen.reason} Таких {unit} — {count} из {total}.')
+    if outcome.status in ('partial', 'insufficient'):
+        lines.append('Вывод ограничен доступными данными.')
+    lines.append(f'Следующий шаг. {main.next_step}')
     return tuple(lines)

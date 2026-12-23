@@ -60,6 +60,7 @@ export interface Outcome {
   readonly cause: "confirmed" | "supported" | "unconfirmed" | "conflict" | "no_deviation" | null;
   readonly answer: ReadonlyArray<string>;
   readonly verifications: ReadonlyArray<Verification>;
+  readonly verdict: ReadonlyArray<string>;
 }
 
 export interface Period {

@@ -60,3 +60,5 @@ conflict — расхождение, insufficient — недостаток да�
 episode или сравнениях comparison. example указывает объект и период первого
 примера, decision_id ссылается на Report.decisions. reason, measurements
 и next_step предназначены для показа. Детали в [ADR-018](decisions/018-verification.md).
+
+Outcome.verdict — строки итогового вывода после проверки версий. Первая строка содержит общий вывод. Пустая последовательность означает отсутствие отдельного вердикта.

@@ -3,7 +3,7 @@
 from collections import defaultdict
 from dataclasses import replace
 
-from .answers import compose_answer
+from .answers import compose_answer, compose_verdict
 from .domain import Analysis, ContractError, Fact, Report
 
 
@@ -108,7 +108,8 @@ def explain(analysis: Analysis) -> Report:
     elif not memory.findings and len(summary_lines) == 2:
         summary_lines.append('Проверки завершены без заключений. Исправность не подтверждена.')
 
-    outcomes = tuple(replace(outcome, answer=compose_answer(outcome, memory))
+    outcomes = tuple(replace(outcome, answer=compose_answer(outcome, memory),
+                             verdict=compose_verdict(outcome))
                      for outcome in memory.outcomes)
     return Report(request, analysis.versions, memory.facts, memory.findings, memory.decisions,
                   '\n'.join(summary_lines), tuple(explanations), outcomes)

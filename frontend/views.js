@@ -291,8 +291,12 @@ function questionResult(outcome, heading, report, index, name, links) {
     details.length ? el('ul', { class: 'answer-details' }, ...details.map((text) => el('li', {}, named(text)))) : null,
     goal === 'F01' ? monthly(report, name) : null,
     ...(lead ? [] : lines),
-    CAUSE[outcome.cause] && el('p', { class: 'meaning' }, CAUSE[outcome.cause]),
+    !outcome.verdict?.length && CAUSE[outcome.cause] && el('p', { class: 'meaning' }, CAUSE[outcome.cause]),
     verificationPanel(outcome, index, name, links),
+    outcome.verdict?.length ? el('section', { class: 'verdict' },
+      el('h4', {}, 'Окончательный вердикт'),
+      el('strong', {}, outcome.verdict[0]),
+      ...outcome.verdict.slice(1).map(text => el('p', {}, ...links(text)))) : null,
     ...advices(related, index).map(({ text, devices }) => {
       const others = [...devices].filter((device) => device !== report.request.scope.object_id).map(name);
       return el('p', { class: 'advice' }, el('b', {}, others.length ? `Что сделать (${others.join(', ')}). ` : 'Что сделать. '), ...links(text));
