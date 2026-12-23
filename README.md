@@ -115,3 +115,7 @@ SELECT source_file, row_count, imported_at FROM imports;
 ## Проверка в GitHub
 
 После публикации workflow check.yml запускает make test и make test-db на временном runner. Реальные архивы в CI не требуются. Полный контрольный импорт выполняется локально через make setup. Для проверки повторяемости выполните make setup ещё раз и сравните количество строк и время загрузки в imports.
+
+## Экономика парка
+
+[Генератор сценария](docs/finance-scenario.md) работает по месячной выгрузке ключей SCADA без записи в БД.
