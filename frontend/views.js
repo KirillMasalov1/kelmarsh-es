@@ -144,6 +144,23 @@ function reading(fact) {
   return [value, quality].filter(Boolean).join(' · ');
 }
 
+/* Выработка по месяцам: по ряду столбиков на устройство в общем масштабе. */
+function monthly(report, name) {
+  const facts = report.metrics.filter((f) => f.key === 'F01.observed_mwh'
+    && Date.parse(f.scope.period.end) - Date.parse(f.scope.period.start) <= 31 * 864e5);
+  if (facts.length < 2) return null;
+  const top = Math.max(...facts.map((f) => f.value ?? 0)) || 1;
+  const devices = [...new Set(facts.map((f) => f.scope.object_id))];
+  return el('div', { class: 'months' }, ...devices.map((device) => el('figure', {},
+    el('figcaption', {}, name(device) + ', МВт·ч'),
+    el('div', { class: 'bars' }, ...facts.filter((f) => f.scope.object_id === device).map((f) => {
+      const month = f.scope.period.start.slice(0, 7);
+      const value = f.value === null ? '—' : number(Math.round(f.value));
+      return el('div', { class: f.quality === 'valid' ? '' : 'gap', title: `${month}: ${reading(f)}` },
+        el('span', {}, value), el('i', { style: `height:${Math.max(0, f.value ?? 0) / top * 100}px` }), el('small', {}, month.slice(5)));
+    })))));
+}
+
 function questionResult(outcome, heading, report, index, name) {
   const goal = outcome.check.goal;
   const [fields, meaning, next] = GUIDE[goal] || ['', '', ''];
@@ -174,6 +191,7 @@ function questionResult(outcome, heading, report, index, name) {
         .map(fact => el('span', {}, label(fact.key) + ' ', el('b', {}, reading(fact)),
           fact.key === 'F14.present' && fact.coverage ? ' · пригодно ' + number(fact.coverage.usable) : null)));
   }
+  const bars = goal === 'F01' ? monthly(report, name) : null;
   const related = report.findings.filter(item => item.decision_ids.some(id =>
     index.decisions.get(id)?.check.goal === goal));
   // Вывод за весь период важнее совета по отдельному десятиминутному интервалу.
@@ -213,8 +231,9 @@ function questionResult(outcome, heading, report, index, name) {
   return el('article', { class: 'question-result', 'data-goal': goal },
     el('div', { class: 'answer-title' }, el('h3', {}, heading), el('span', {}, status)),
     cause && el('p', {}, cause),
-    ...lines.slice(0, visible).map(line),
-    lines.length > visible && lazy('Ещё строк · ' + (lines.length - visible), '', () => lines.slice(visible).map(line)),
+    ...(bars ? [bars, lazy('Цифрами · строк ' + lines.length, '', () => lines.map(line))] : [
+      ...lines.slice(0, visible).map(line),
+      lines.length > visible && lazy('Ещё строк · ' + (lines.length - visible), '', () => lines.slice(visible).map(line))]),
     !lines.length && el('p', {}, 'Для этого вопроса нет числового итога за выбранный период.'),
     meaning && el('p', { class: 'meaning' }, meaning),
     ...notes,

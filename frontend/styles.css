@@ -126,6 +126,19 @@ summary.link{display:inline-block;line-height:44px}
 @keyframes shimmer{from{box-shadow:0 0 4px color-mix(in srgb,var(--gold) 20%,transparent)}to{box-shadow:0 0 26px color-mix(in srgb,var(--gold) 75%,transparent)}}
 .glow{animation:glow 3s ease-in-out infinite alternate}
 @keyframes glow{to{text-shadow:0 0 18px var(--gold)}}
-.rain{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:20}
+.rain{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:5}
 @media (prefers-reduced-motion:reduce){.tile,.glow{animation:none}}
 @media (max-width:600px){.roles{grid-template-columns:1fr}}
+
+/* Помесячная выработка в ответе. */
+.months{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:18px 28px;margin:12px 0}
+.months figure{margin:0;min-width:0}
+.months figcaption{font-weight:500;padding-bottom:6px}
+.bars{display:flex;align-items:flex-end;gap:2px;border-bottom:1px solid var(--rule)}
+.bars div{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end}
+.bars span{font-size:11px;color:var(--mute)}
+.bars i{display:block;width:100%;max-width:24px;background:var(--cold);border-radius:4px 4px 0 0}
+.bars small{font-size:11px;color:var(--mute);line-height:2}
+.bars .gap i{opacity:.45}
+@media (max-width:600px){.months{grid-template-columns:1fr}.bars span{display:none}}
+.workspace .tiles{margin-bottom:18px}

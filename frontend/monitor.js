@@ -57,7 +57,7 @@ function bounds(list) {
 }
 
 /* Один график на канал: перекрестие с подсказкой, выделение мышью увеличивает отрезок. */
-function chart(series, title, range, zoom) {
+function chart(series, title, range, zoom = null) {
   const width = Math.max(280, Math.min(1070, document.documentElement.clientWidth - 60)), height = 150, left = 54;
   const inner = width - left;
   const domain = bounds([series]);
@@ -83,7 +83,7 @@ function chart(series, title, range, zoom) {
   const position = (event) => Math.max(0, Math.min(inner, event.clientX - area.getBoundingClientRect().left));
   const time = (px) => range[0] + px / inner * (range[1] - range[0]);
   let anchor = null;
-  area.addEventListener('pointerdown', (event) => { anchor = position(event); area.setPointerCapture(event.pointerId); });
+  area.addEventListener('pointerdown', (event) => { if (zoom) anchor = position(event); area.setPointerCapture(event.pointerId); });
   area.addEventListener('pointermove', (event) => {
     const px = position(event);
     cross.setAttribute('x1', px); cross.setAttribute('x2', px);
@@ -186,6 +186,8 @@ async function fleet(root, context) {
   const best = Math.max(...tiles.map((t) => t.stats.mean ?? 0));
   const domain = bounds(tiles.map((t) => t.series));
   const range = [Date.parse(period.start), Date.parse(period.end)];
+  // У парка своего графика нет: показываем выбранную турбину, иначе лучшую.
+  const focus = tiles.find((t) => t.device.id === object) ?? tiles.find((t) => t.stats.mean === best) ?? tiles[0];
   root.replaceChildren(head,
     el('p', { class: 'hint' }, 'Средняя мощность за выбранный период. Нажмите на турбину, чтобы спросить о ней.'),
     el('div', { class: 'tiles' }, ...tiles.map(({ device, series, stats }) => el('button', {
@@ -193,17 +195,19 @@ async function fleet(root, context) {
       'aria-pressed': String(device.id === object), onclick: () => select(device.id),
     }, el('span', {}, device.title + (best && stats.mean === best ? ' · лучшая' : '')),
       el('strong', {}, number(stats.mean === null ? null : Math.round(stats.mean))), el('span', { class: 'hint' }, 'кВт в среднем'),
-      svg('svg', { viewBox: '0 0 240 50', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, ...plot(series, 240, 50, range, domain))))));
+      svg('svg', { viewBox: '0 0 240 50', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, ...plot(series, 240, 50, range, domain))))),
+    focus ? chart(focus.series, `Мощность по времени · ${focus.device.title}`, range) : '');
 }
 
 let rain = null;
-/* Купюры падают сверху по всей странице, пока открыто окно аналитика. */
+/* Купюры сыплются над пейзажем, пока открыто окно аналитика, и не уходят ниже мельниц. */
 function money(on) {
   clearInterval(rain); rain = null;
   document.querySelector('.rain')?.remove();
   if (!on || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const layer = el('div', { class: 'rain', 'aria-hidden': 'true' });
-  document.getElementById('app').append(layer);
+  const scene = document.getElementById('sceneBox');
+  scene.append(layer);
   rain = setInterval(() => {
     if (document.hidden || layer.childElementCount >= 24) return;
     const note = el('span', { class: 'banknote' }, '£');
@@ -212,7 +216,7 @@ function money(on) {
     layer.append(note);
     const tilt = Math.random() * 60 - 30;
     note.animate([{ transform: `rotate(${tilt}deg)`, opacity: .9 },
-      { transform: `translate(${Math.random() * 120 - 60}px, ${innerHeight + 60}px) rotate(${-tilt * 3}deg)`, opacity: .5 }],
+      { transform: `translate(${Math.random() * 120 - 60}px, ${scene.clientHeight + 60}px) rotate(${-tilt * 3}deg)`, opacity: .5 }],
     { duration: 4000 + Math.random() * 3000 }).onfinish = () => note.remove();
   }, 260);
 }
