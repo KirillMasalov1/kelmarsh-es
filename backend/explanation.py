@@ -106,4 +106,4 @@ def explain(analysis: Analysis) -> Report:
         summary_lines.append('Проверки завершены без заключений. Исправность не подтверждена.')
 
     return Report(request, analysis.versions, memory.facts, memory.findings, memory.decisions,
-                  '\n'.join(summary_lines), tuple(explanations))
+                  '\n'.join(summary_lines), tuple(explanations), memory.outcomes)

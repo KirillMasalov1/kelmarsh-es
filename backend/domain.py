@@ -197,6 +197,19 @@ class Evaluation:
 
 
 @dataclass(frozen=True, slots=True)
+class Outcome:
+    """Итог одного запрошенного вопроса.
+
+    resolved — проверка дала ответ, insufficient — не хватает данных,
+    conflict — основания противоречат друг другу, exhausted — проверки
+    пройдены, но причина не доказана. Ограничения возможны при любом итоге.
+    """
+
+    check: Check
+    status: Literal['resolved', 'insufficient', 'conflict', 'exhausted']
+
+
+@dataclass(frozen=True, slots=True)
 class Memory:
     """Снимок фактов и истории вывода в пределах одного запуска."""
 
@@ -207,6 +220,7 @@ class Memory:
     testimony: tuple[HypothesisEvidence, ...] = ()
     templates: tuple[tuple[str, str], ...] = ()
     contexts: tuple[tuple[str, str], ...] = ()
+    outcomes: tuple[Outcome, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +243,7 @@ class Report:
     decisions: tuple[Decision, ...]
     summary: str
     explanations: tuple[str, ...]
+    outcomes: tuple[Outcome, ...] = ()
 
 
 class ContractError(ValueError):
