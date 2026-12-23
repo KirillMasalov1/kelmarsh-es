@@ -289,7 +289,7 @@ class FrontendTests(unittest.IsolatedAsyncioTestCase):
         ))
         page = await client.get('/')
         self.assertIn('text/html', page.headers['content-type'])
-        for name in ('styles.css', 'state.js', 'views.js', 'scene.js', 'client.js', 'demo.js', 'labels.js'):
+        for name in ('styles.css', 'state.js', 'views.js', 'scene.js', 'client.js', 'demo.js', 'labels.js', 'monitor.js'):
             response = await client.get('/' + name)
             self.assertEqual(response.status_code, 200, name)
         self.assertIn('javascript', response.headers['content-type'])

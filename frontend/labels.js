@@ -30,7 +30,7 @@ export const LABEL = {
   'F13.common': 'Общих интервалов', 'F13.difference_kwh': 'Разность экспорта', 'F13.farm_kwh': 'Экспорт турбин', 'F13.meter_kwh': 'Экспорт по счётчику',
   'F14.expected': 'Ожидалось значений', 'F14.journal_records': 'Записей в проверке данных', 'F14.longest_gap': 'Самый длинный разрыв', 'F14.present': 'Значений с данными',
 };
-export const UNIT = { min: 'мин', bar: 'бар', '1': '', kWh: 'кВт·ч', kW: 'кВт', MWh: 'МВт·ч', count: '', s: 'с', h: 'ч', UTC: 'UTC' };
+export const UNIT = { min: 'мин', bar: 'бар', '1': '', kWh: 'кВт·ч', kW: 'кВт', MWh: 'МВт·ч', count: '', s: 'с', h: 'ч', UTC: 'UTC', 'm/s': 'м/с', RPM: 'об/мин' };
 
 /* Названия каналов измерений. Для неизвестного канала показывается его ключ. */
 export const CHANNEL = {

@@ -95,3 +95,37 @@ summary.link{display:inline-block;line-height:44px}
 .question-result .meaning{color:var(--mute);margin:12px 0}
 .question-result .advice{margin-top:14px}
 @media(max-width:600px){.answer-line span{flex-basis:100%}.question-result{padding-right:0}}
+
+/* Окна ролей. */
+.roles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding-top:22px}
+.role{min-height:76px;text-align:left;padding:12px 18px;border:2px solid var(--rule);border-radius:10px;background:none;color:var(--ink);font:500 15px 'Golos Text',system-ui,sans-serif;cursor:pointer}
+.role b{display:block;font:700 28px 'Cormorant Garamond',Georgia,serif}
+.role[aria-pressed=true]{border-color:var(--gold);box-shadow:0 0 18px color-mix(in srgb,var(--gold) 45%,transparent)}
+.workspace{padding-top:28px}
+.workspace .sub{padding-bottom:4px}
+.hint{color:var(--mute);font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.chip{min-height:40px;padding:6px 12px;border:1px solid var(--rule);border-radius:20px;background:none;color:var(--ink);font:500 14px 'Golos Text',system-ui,sans-serif;cursor:pointer}
+.chart{position:relative;margin:0 0 18px}
+.chart figcaption{font-weight:500}
+.chart svg{display:block;overflow:visible;user-select:none;touch-action:pan-y}
+.chart text{fill:var(--mute);font-size:12px}
+.gridline{stroke:var(--rule);stroke-width:1}
+.cross{stroke:var(--mute);stroke-width:1;pointer-events:none}
+.selection{fill:var(--gold);opacity:.18}
+.trace{fill:none;stroke:var(--cold);stroke-width:2;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.band{fill:var(--cold);opacity:.18}
+.dot{fill:var(--cold)}
+.tip{position:absolute;top:24px;width:180px;padding:6px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--ground);font-size:13px;pointer-events:none}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:12px}
+.tile{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:14px;border:1px solid var(--gold);border-radius:12px;background:none;color:var(--ink);font:500 15px 'Golos Text',system-ui,sans-serif;cursor:pointer;animation:shimmer 3s ease-in-out infinite alternate}
+.tile strong{font-size:44px;line-height:1.1;color:var(--gold)}
+.tile svg{width:100%;height:50px}
+.tile[aria-pressed=true]{background:color-mix(in srgb,var(--gold) 16%,transparent)}
+.tile.best{border-width:3px}
+@keyframes shimmer{from{box-shadow:0 0 4px color-mix(in srgb,var(--gold) 20%,transparent)}to{box-shadow:0 0 26px color-mix(in srgb,var(--gold) 75%,transparent)}}
+.glow{animation:glow 3s ease-in-out infinite alternate}
+@keyframes glow{to{text-shadow:0 0 18px var(--gold)}}
+.rain{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:20}
+@media (prefers-reduced-motion:reduce){.tile,.glow{animation:none}}
+@media (max-width:600px){.roles{grid-template-columns:1fr}}

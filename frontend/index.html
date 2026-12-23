@@ -34,6 +34,10 @@
     <span style="color:var(--mute);font-size:14px">только вид, на расчёт не влияет</span>
   </div>
 </header>
+<nav class="in roles" aria-label="Рабочее окно">
+  <button type="button" class="role" data-role="mechanic"><b>Ремонтник</b>Мониторинг, графики и вопросы о неисправностях</button>
+  <button type="button" class="role" data-role="analyst"><b>Аналитик</b>Выработка, потери и деньги</button>
+</nav>
 <div style="border-bottom:1px solid var(--rule)">
   <form class="in" id="form" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 10px;padding-top:22px;padding-bottom:22px;font-size:16px">
     <label for="goal">Вопрос:</label><select id="goal" class="f"></select>
@@ -44,6 +48,7 @@
     <span id="formError" role="alert" style="width:100%" hidden></span>
   </form>
 </div>
+<section class="in workspace" id="panel"></section>
 <main class="in" id="result" aria-live="polite" style="padding-top:36px;padding-bottom:56px"></main>
 </div>
 <script type="module" src="state.js"></script>
