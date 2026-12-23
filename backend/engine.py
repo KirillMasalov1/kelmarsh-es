@@ -16,6 +16,7 @@ from .domain import (
 from .explanation import explain
 from .memory import Result, Status, Task, WorkingMemory
 from .postgres_facts import read_events, read_facts, read_snapshot
+from .verification import review_rules, verify
 
 
 # Итог вопроса по нескольким исполнителям — худший из них, в этом порядке.
@@ -192,7 +193,19 @@ class _Search:
                 return None
 
         if task not in self.alternatives:
-            Calculation(task, plan, self.data, self.memory).execute()
+            job = Calculation(task, plan, self.data, self.memory)
+            previous = len(self.memory.decisions)
+            job.execute()
+            hypotheses = tuple(self.hypotheses[item.hypothesis] for item in goal.alternatives
+                               if self.hypotheses[item.hypothesis].verification)
+            if plan.explanation and result.stop_windows and hypotheses:
+                speed = dict(self.plans['F11'].parameters)
+                result.verifications = verify(job, hypotheses, (speed['min_speed'], speed['max_speed']))
+            elif hypotheses and not plan.explanation:
+                result.verifications = review_rules(job, hypotheses, previous)
+                if any(item.status == 'insufficient' for item in result.verifications):
+                    result.limited = True
+
             self.alternatives[task] = iter(goal.alternatives)
 
             if result.follow_up and self.wait_for(task, tuple(result.follow_up), self.priorities[task]):
@@ -206,10 +219,12 @@ class _Search:
         proofs = {
             name: result.confirmed[key] for name, key in plan.confirmations
             if name in result.support and name not in result.against and key in result.confirmed
+            and not any(item.hypothesis == name and item.status in ('conflict', 'refuted')
+                        for item in result.verifications)
         }
-        confirmed = bool(proofs)
+        confirmed = bool(proofs) and sufficient and not result.conflict and not result.limited
         alternatives = self.alternatives[task]
-        if confirmed and sufficient and not result.conflict and not result.limited:
+        if confirmed:
             for name, proof in proofs.items():
                 hypothesis = self.hypotheses[name]
                 reason = f'Причина подтверждена по критерию {proof.key}. {hypothesis.statement}.'
@@ -228,7 +243,11 @@ class _Search:
 
         for alternative in alternatives:
             name = alternative.hypothesis
-            if name not in result.support:
+            if name not in result.support and not any(
+                plan.explanation and item.hypothesis == name
+                and item.status in ('confirmed', 'supported', 'conflict')
+                for item in result.verifications
+            ):
                 continue
             hypothesis = self.hypotheses[name]
             children = tuple(Check(target, check.scope) for target in hypothesis.checks)
@@ -240,25 +259,26 @@ class _Search:
             criteria = dict(plan.confirmations)
             for alternative in goal.alternatives:
                 name = alternative.hypothesis
-                if name not in result.evidence:
+                groups = [item for item in result.verifications if item.hypothesis == name]
+                if name not in result.evidence and not groups:
                     continue
                 hypothesis = self.hypotheses[name]
-                if name in result.against:
-                    reason = 'Есть свидетельства против этой версии.'
-                elif name not in criteria:
-                    reason = 'Подтвердить её автоматически нельзя: критерий не задан.'
-                elif name not in proofs:
-                    reason = f'Нет подтверждающего факта {criteria[name]}.'
+                evidence = list(result.evidence.get(name, ()))
+                evidence.extend(item.decision_id for item in groups)
+                if groups:
+                    reason = ' '.join(f'{item.reason} Меток — {item.count}.' for item in groups)
+                elif name in result.against:
+                    reason = 'Есть свидетельства против версии.'
+                elif name in criteria:
+                    reason = 'Критерий подтверждения за период не выполнен.'
                 else:
-                    reason = 'Для итогового вывода требуется устранить ограничения проверки.'
-                text = (
-                    f'Версия: {hypothesis.statement[0].lower()}{hypothesis.statement[1:]}. {reason} '
-                    f'За неё говорит: {hypothesis.support[0].lower()}{hypothesis.support[1:]}. '
-                    f'Против: {hypothesis.against[0].lower()}{hypothesis.against[1:]}. '
-                    f'{hypothesis.limitation}.'
-                )
+                    reason = 'Для проверки на отдельных метках не хватает данных.'
+                text = (f'Версия: {hypothesis.statement}. {reason} '
+                        f'Справочный критерий поддержки: '
+                        f'{hypothesis.support[0].lower()}{hypothesis.support[1:]}. '
+                        f'{hypothesis.limitation}.')
                 self.memory.findings.append(Finding(
-                    check.scope, 'hypothesis', text, tuple(dict.fromkeys(result.evidence[name])),
+                    check.scope, 'hypothesis', text, tuple(dict.fromkeys(evidence)),
                 ))
         if result.conflict:
             self.memory.record(check, 'Сохраняются противоречивые основания.', limitation=True)
@@ -275,7 +295,7 @@ class _Search:
         if plan.explanation and result.no_deviation:
             return Status.RESOLVED
         if plan.explanation and not confirmed:
-            reason = ('Проверены доступные версии.' if result.evidence or result.aligned else
+            reason = ('Оценки относятся к отдельным интервалам.' if result.verifications else
                       'Проверьте режим работы, ветер и журнал на метках отклонений.')
             status = Status.PARTIAL if result.limited else Status.EXHAUSTED
             self.memory.record(check, f'{check.goal}. Причина не доказана. {reason}', limitation=True)
@@ -329,18 +349,20 @@ class _Search:
             states.add(Status.PARTIAL)
         status = next(status for status in SEVERITY if status in states)
         cause = None
+        reviews = tuple(item for task in tasks for item in self.memory.results[task].verifications)
         if self.plans[root.goal].explanation:
-            if status == Status.CONFLICT:
+            if status == Status.CONFLICT or any(item.status == 'conflict' for item in reviews):
                 cause = 'conflict'
             elif tasks and all(self.memory.results[task].no_deviation for task in tasks):
                 cause = 'no_deviation'
             elif status == Status.RESOLVED:
                 cause = 'confirmed'
-            elif any(self.memory.results[task].aligned for task in tasks):
+            elif (any(self.memory.results[task].aligned for task in tasks)
+                  or any(item.status in ('supported', 'confirmed') for item in reviews)):
                 cause = 'supported'
             else:
                 cause = 'unconfirmed'
-        return Outcome(root, status.value, cause)
+        return Outcome(root, status.value, cause, verifications=reviews)
 
 
 def infer(

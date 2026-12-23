@@ -21,9 +21,9 @@ STATUSES = {
     'Communication': 'потеря связи', 'Curtailment': 'ограничение мощности',
 }
 LOSS_GROUPS = {
-    'lagging': 'работа без остановок, но с мощностью ниже ожидаемой',
-    'stop': 'остановки',
-    'limit': 'ограничение мощности уставкой',
+    'lagging': 'потери, отнесённые поставщиком к производительности',
+    'stop': 'совпадение с закрытой остановкой',
+    'limit': 'признаки ограничения мощности',
     'unexplained': 'без явного признака',
 }
 SHOWN = 5
@@ -205,8 +205,7 @@ def _losses(data: Facts) -> list[str]:
     if positive is None:
         return ['Посчитать недовыработку нельзя: за этот период нет данных о потерях.']
     if positive == 0:
-        lines = ['Недовыработки нет: турбина работала не хуже модели.' if not data.several
-                 else 'Недовыработки нет: турбины работали не хуже модели.']
+        lines = ['На доступных метках недовыработки нет.']
     else:
         groups = {name: data.value(f'{name}_kwh', target) or 0 for name in LOSS_GROUPS}
         order = sorted((name for name in groups if groups[name] > 0), key=groups.get, reverse=True)
@@ -216,7 +215,7 @@ def _losses(data: Facts) -> list[str]:
         if 'stop' in order and not data.several:
             types = sorted(data.rows('F05.type_seconds', target), key=lambda fact: -fact.value)
             if types:
-                lines.append(f'Дольше всего турбина стояла по причине «{types[0].context}», '
+                lines.append(f'Больше всего времени в журнале остановок занимает запись «{types[0].context}», '
                              f'{duration(types[0].value)}.')
     if data.several and positive:
         ranking = data.by_device('positive_kwh')
@@ -355,7 +354,7 @@ def _low_power(data: Facts) -> list[str]:
     if deficit is None:
         return ['Сравнить мощность с модельной нельзя: за этот период нет данных.']
     if not deficit:
-        return ['Мощность ни разу не опускалась ниже модельной.']
+        return ['На доступных метках мощность не опускалась ниже модельной.']
     lines = [f'Сильнее всего турбина отстала от модели {moment(data.value("deficit_at"))}: '
              f'не хватало {number(deficit)}\u00a0кВт.']
     lagging = data.value('lag_seconds')
@@ -440,6 +439,8 @@ def _heating(data: Facts) -> list[str]:
 def _pressure(data: Facts) -> list[str]:
     """F10. Что происходило с давлением и частицами во время нагрева."""
     episodes = data.rows('F09.episode_minutes')
+    if not episodes and not any(value for _, value in data.by_device('F09.comparable_hours')):
+        return ['Нет сопоставимых температурных наблюдений для проверки давления.']
     if not episodes:
         return ['Проверять нечего: заметного нагрева масла за этот период не было.']
     changes = sorted(data.rows('pressure_change'), key=lambda fact: fact.value)
@@ -523,10 +524,20 @@ def _sectors(data: Facts) -> list[str]:
                 'для сравнения.']
     control = {(fact.scope.object_id, fact.context): fact.value for fact in data.rows('control_delta')}
     worse = {(fact.scope.object_id, fact.context) for fact in data.matched()}
+    unavailable = sum(item.count for item in data.outcome.verifications
+                      if item.status in ('insufficient', 'conflict'))
+    if unavailable == len(rows):
+        return ['Сравнений с достаточным числом наблюдений нет. Влияние направления не оценено.']
+    if unavailable and not worse:
+        return [f'В доступных сравнениях усиление отставания не выявлено. '
+                f'Без оценки осталось сравнений: {unavailable}.']
     if not worse:
         return ['Когда ветер дует со стороны соседней турбины, отставание не становится заметно больше.']
     lines = [f'Когда ветер дует со стороны соседней турбины, отставание заметно больше в {len(worse)} из '
-             f'{plural(len(rows), "сравнения", "сравнений", "сравнений")}.']
+             f'{plural(len(rows) - unavailable, "сравнения", "сравнений", "сравнений")}.']
+
+    if unavailable:
+        lines.append(f'Сравнений без оценки из-за недостатка данных — {unavailable}.')
 
     def sizes(fact: Fact) -> list[int]:
         return [int(part) for part in re.findall(r'\d+', fact.context.partition('наблюдений')[2])]
@@ -608,4 +619,23 @@ def compose_answer(outcome: Outcome, memory: Memory) -> tuple[str, ...]:
     показывает показатели и выводы правил.
     """
     composer = ANSWERS.get(outcome.check.goal)
-    return tuple(composer(Facts(outcome, memory))) if composer else ()
+    lines = composer(Facts(outcome, memory)) if composer else []
+    reviews = outcome.verifications
+    if reviews and reviews[0].unit == 'interval':
+        priority = ('conflict', 'confirmed', 'supported', 'insufficient', 'against', 'refuted',
+                    'unchecked')
+        main = min(reviews, key=lambda item: (priority.index(item.status), -item.count))
+        device = main.example.object_id
+        total = sum(item.count for item in reviews if item.hypothesis == main.hypothesis
+                    and item.example.object_id == device)
+        lines.append(f'Турбина {device}. {main.reason} Таких меток — {main.count} из {total}. '
+                     f'Первый пример — {moment(main.example.period.start)} UTC.')
+        supported = [item for item in reviews if item.status == 'supported'
+                     and item.hypothesis != main.hypothesis
+                     and item.example.object_id == device]
+        if supported:
+            additional = max(supported, key=lambda item: item.count)
+            lines.append(f'На этой же машине есть и другие признаки. {additional.reason} '
+                         f'Таких меток — {additional.count} из {total}.')
+        lines.append(f'Следующий шаг. {main.next_step}')
+    return tuple(lines)

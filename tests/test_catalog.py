@@ -27,7 +27,7 @@ def bundle() -> Bundle:
 def device(device_id: str, kind: str | None = 'turbine', **extra: object) -> Frame:
     """Создать паспорт с названием и видом. Значение None удаляет свойство."""
     values = {'title': f'Устройство {device_id}', 'kind': kind} | extra
-    units = {'rated_kw': 'kW', 'height_m': 'm'}
+    units = {'rated_kw': 'kW', 'height_m': 'm', 'latitude': 'deg', 'longitude': 'deg'}
     return Frame(device_id, 'instance', (), tuple(
         Property(key, value, units.get(key), PASSPORT)
         for key, value in values.items() if value is not None

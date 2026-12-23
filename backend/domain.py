@@ -198,6 +198,23 @@ class Evaluation:
 
 
 @dataclass(frozen=True, slots=True)
+class Verification:
+    """Итог одного критерия на группе меток, с первым примером и основанием."""
+
+    hypothesis: str
+    statement: str
+    status: Literal['confirmed', 'supported', 'refuted', 'against', 'conflict',
+                    'insufficient', 'unchecked']
+    count: int
+    example: Scope
+    reason: str
+    measurements: str
+    next_step: str
+    decision_id: str
+    unit: Literal['interval', 'episode', 'comparison'] = 'interval'
+
+
+@dataclass(frozen=True, slots=True)
 class Outcome:
     """Итог одного запрошенного вопроса.
 
@@ -213,6 +230,7 @@ class Outcome:
     status: Literal['resolved', 'partial', 'insufficient', 'conflict', 'exhausted']
     cause: Literal['confirmed', 'supported', 'unconfirmed', 'conflict', 'no_deviation', None] = None
     answer: tuple[str, ...] = ()
+    verifications: tuple[Verification, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

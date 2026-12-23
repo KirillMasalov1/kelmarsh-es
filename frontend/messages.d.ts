@@ -59,6 +59,7 @@ export interface Outcome {
   readonly status: "resolved" | "partial" | "insufficient" | "conflict" | "exhausted";
   readonly cause: "confirmed" | "supported" | "unconfirmed" | "conflict" | "no_deviation" | null;
   readonly answer: ReadonlyArray<string>;
+  readonly verifications: ReadonlyArray<Verification>;
 }
 
 export interface Period {
@@ -103,6 +104,19 @@ export interface Series {
   readonly unit: string | null;
   readonly step_seconds: number;
   readonly points: ReadonlyArray<Point>;
+}
+
+export interface Verification {
+  readonly hypothesis: string;
+  readonly statement: string;
+  readonly status: "confirmed" | "supported" | "refuted" | "against" | "conflict" | "insufficient" | "unchecked";
+  readonly count: number;
+  readonly example: Scope;
+  readonly reason: string;
+  readonly measurements: string;
+  readonly next_step: string;
+  readonly decision_id: string;
+  readonly unit: "interval" | "episode" | "comparison";
 }
 
 export interface Request {

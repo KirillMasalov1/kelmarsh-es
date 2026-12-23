@@ -4,6 +4,7 @@ export const STATUS = { resolved: 'ответ получен', partial: 'дан�
 export const KIND = { observation: 'наблюдение', hypothesis: 'гипотеза', recommendation: 'рекомендация', limitation: 'ограничение' };
 export const QUALITY = { valid: 'пригодно', partial: 'частично', missing: 'пропуск', not_loaded: 'не загружено', suspect: 'сомнительно' };
 export const LABEL = {
+  'F02.verified_windows': 'Метки проверки версии', 'F07.verified_windows': 'Метки проверки версии',
   'F03.repeat_rank': 'Место по повторам',
   'F06.devices': 'Машин в группе', 'F06.spread': 'Разброс времени восстановления',
   'F06.recovered_at': 'Связь восстановлена',

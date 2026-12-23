@@ -1,0 +1,114 @@
+"""Проверки версий по меткам, границам и независимым группам измерений."""
+
+import unittest
+from dataclasses import replace
+from datetime import UTC, datetime
+
+from backend.answers import compose_answer
+from backend.catalog import build_catalog
+from backend.domain import Check, Fact, Metric, Period, Scope, Source
+from backend.engine import infer
+from backend.features import STEP
+from backend.postgres_facts import window_facts
+from backend.verification import OperatingPoint, check_limit, check_stop
+from test_catalog import bundle, turbine
+
+START = datetime(2022, 1, 1, tzinfo=UTC)
+SOURCE = Source('test', '1', 'readings')
+
+
+class VerificationTests(unittest.TestCase):
+    """Проверить смысл отрицательных результатов независимо от наличия пилотного признака."""
+
+    def test_limit(self) -> None:
+        point = OperatingPoint(100, 120, 100, 12, 1, 0, 'outside', False)
+        for actual, status in [(94, 'against'), (95, 'supported'), (105, 'supported'),
+                               (106, 'conflict'), (None, 'insufficient')]:
+            self.assertEqual(check_limit(replace(point, power=actual), 0.05)[0], status)
+        self.assertEqual(check_limit(replace(point, stop='closed'), 0.05)[0], 'unchecked')
+        self.assertEqual(check_limit(replace(point, setpoint=None), 0.05)[0], 'insufficient')
+        self.assertEqual(check_limit(replace(point, setpoint=120), 0.05)[0], 'conflict')
+        self.assertEqual(check_limit(replace(point, setpoint=120, curtailed=0), 0.05)[0], 'refuted')
+        self.assertEqual(check_limit(replace(point, curtailed=None), 0.05)[0], 'insufficient')
+
+    def test_stop(self) -> None:
+        point = OperatingPoint(0, 100, 100, 0, 0, 10, 'aligned', False)
+        self.assertEqual(check_stop(point)[0], 'confirmed')
+        self.assertEqual(check_stop(replace(point, rotor=None))[0], 'supported')
+        self.assertEqual(check_stop(replace(point, stop='edge'))[0], 'insufficient')
+        self.assertEqual(check_stop(replace(point, power=10))[0], 'conflict')
+
+    def test_pressure(self) -> None:
+        """Порог снижения строгий, пропуск при нагреве не равен стабильности."""
+        catalog = build_catalog(bundle(), tuple(turbine(str(i)) for i in range(1, 5)))
+        check = Check('F10', Scope('1', Period(START, START + 9 * STEP)))
+
+        def read(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            scope = metrics[0].scope
+            keys = [metric.key for metric in metrics]
+            rows = []
+            for index in range(9):
+                hot = index >= 6 and scope.object_id == '1'
+                values = {'oil_c': 70 if hot else 60, 'oil_pressure_bar': after if hot else 100}
+                rows.append((scope.object_id, START + index * STEP,
+                             *(values.get(key.split('.')[-1], 1) for key in keys)))
+            return window_facts(scope, keys, rows, {key: {2022: SOURCE} for key in keys})
+
+        for after, expected in ((84, 'supported'), (85, 'against'), (None, 'insufficient')):
+            memory = infer((check,), catalog, read)
+            review, = memory.outcomes[0].verifications
+            self.assertEqual(review.status, expected)
+            self.assertEqual(review.example.period.start, START + 6 * STEP)
+            self.assertEqual(review.unit, 'episode')
+
+    def test_sector(self) -> None:
+        """При равной мощности решающее условие правила не читает размер выборки."""
+        catalog = build_catalog(bundle(), (
+            turbine('1', latitude=52, longitude=0), turbine('2', latitude=53, longitude=0),
+        ))
+
+        def read(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            scope = metrics[0].scope
+            keys = [metric.key for metric in metrics]
+            rows = []
+            for index in range(size * 2):
+                values = {'wind_direction_deg': 0 if index < size else 90,
+                          'power_kw': 100, 'wind_sensor_2_ms': 6}
+                rows.append((scope.object_id, START + index * STEP,
+                             *(values.get(key.split('.')[-1], 1) for key in keys)))
+            return window_facts(scope, keys, rows, {key: {2022: SOURCE} for key in keys})
+
+        for size, status in ((29, 'insufficient'), (30, 'against')):
+            check = Check('F12', Scope('1', Period(START, START + size * 2 * STEP)))
+            memory = infer((check,), catalog, read)
+            outcome, = memory.outcomes
+            review, = outcome.verifications
+            self.assertEqual(review.status, status)
+            self.assertEqual('достаточным' in compose_answer(outcome, memory)[0], size < 30)
+
+    def test_wind(self) -> None:
+        """Смена датчика меняет набор аналогов, пропуск не создаёт поддержки."""
+        catalog = build_catalog(bundle(), tuple(turbine(str(i)) for i in range(1, 4)))
+
+        def read(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            scope = metrics[0].scope
+            keys = [metric.key for metric in metrics]
+            device = scope.object_id
+            rows = []
+            for index in range(2):
+                values = {'power_kw': {'1': 90, '2': 80, '3': 100}[device],
+                          'wind_sensor_1_ms': None if index and device == '1' else 6 if device == '3' else 5,
+                          'wind_sensor_2_ms': 6 if device == '2' else 5, 'potential_kw': 120,
+                          'setpoint_kw': 200, 'lost_kwh': 5, 'downtime_kwh': 0, 'curtailment_kwh': 0}
+                rows.append((device, START + index * STEP,
+                             *(values.get(key.split('.')[-1], 1) for key in keys)))
+            return window_facts(scope, keys, rows, {key: {2022: SOURCE} for key in keys})
+
+        check = Check('F02', Scope('1', Period(START, START + 2 * STEP)))
+        outcome, = infer((check,), catalog, read).outcomes
+        for hypothesis in ('H_STOP', 'H_LIMIT', 'H_PERFORMANCE', 'H_WIND'):
+            self.assertEqual(sum(row.count for row in outcome.verifications
+                                 if row.hypothesis == hypothesis), 2)
+        wind = [row for row in outcome.verifications if row.hypothesis == 'H_WIND']
+        self.assertEqual([row.status for row in wind], ['supported', 'insufficient'])
+        self.assertIn('Δ -10 кВт', wind[0].measurements)

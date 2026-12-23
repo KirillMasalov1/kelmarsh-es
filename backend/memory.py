@@ -6,7 +6,7 @@ from enum import StrEnum
 
 from .catalog import Catalog
 from .domain import (
-    Check, Decision, Fact, Finding, HypothesisEvidence, Memory, Quality, Rule, Source,
+    Check, Decision, Fact, Finding, HypothesisEvidence, Memory, Quality, Rule, Source, Verification,
 )
 from .evaluator import RuleEvaluator
 
@@ -47,6 +47,8 @@ class Result:
     conflict: bool = False
     limited: bool = False
     aligned: bool = False
+    stop_windows: dict[int, str] = field(default_factory=dict)
+    verifications: tuple[Verification, ...] = ()
     no_deviation: bool = False
     empty: bool = False
 
@@ -62,6 +64,8 @@ class WorkingMemory:
     def __init__(self, catalog: Catalog) -> None:
         """Создать пустые индексы для одной экспертизы."""
         self.catalog = catalog
+        self.review_rules = {item.verification for item in catalog.bundle.hypotheses
+                             if item.verification and '.' in item.verification}
         self.states: dict[Task, Status] = {}
         self.results: dict[Task, Result] = {}
         self.current = Result()
@@ -154,7 +158,7 @@ class WorkingMemory:
                     pending_producers.append(decision)
                 continue
             if not (evaluation.facts or evaluation.findings or evaluation.testimony
-                    or decision.outcome == 'conflict'):
+                    or decision.outcome == 'conflict' or rule.id in self.review_rules):
                 continue
 
             self.decisions.extend(pending_producers)

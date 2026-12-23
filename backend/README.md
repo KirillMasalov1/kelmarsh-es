@@ -75,3 +75,12 @@ WorkingMemory.finish сохраняет подписи и шаблоны. explai
 - RuleEvaluator выдаёт идентификаторы в пределах запуска. Если новый пример
   использует повторно выведенный факт, память сохраняет и создавшее его решение.
   explain проверяет ссылки derived_by до формирования текста.
+
+### Проверка версий
+
+В calculations.stop_alignment отбираются метки отклонений и покрытие Stop
+для F02 и F07. В verification.verify используются те же ряды Snapshot,
+журнал и аналоги. verification.review_rules читает сохранённые решения F10
+и F12. Движок передаёт группы Verification в Outcome. answers.compose_answer
+строит краткий вывод по ним. Проверки в tests/test_verification.py и
+tests/test_engine.py. См. [ADR-018](../docs/decisions/018-verification.md).

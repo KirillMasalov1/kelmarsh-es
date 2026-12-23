@@ -155,3 +155,16 @@ summary.link{display:inline-block;line-height:44px}
 .loader i:nth-child(2){transform:rotate(120deg)}.loader i:nth-child(3){transform:rotate(240deg)}
 @media (prefers-reduced-motion:reduce){.loader{animation:none}}
 .link.inline{min-height:0;font:inherit;color:var(--gold);text-align:left}
+
+.verification{margin:20px 0}
+.verification h4{font-size:20px;margin:0}
+.verification details{border-top:1px solid var(--rule)}
+.verification summary{padding:10px 0;line-height:1.55;white-space:normal;text-align:left}
+.review-title strong{color:var(--ink)}
+.review-counts{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.review-count{padding:3px 9px;border-radius:4px;background:color-mix(in srgb,var(--mute) 10%,transparent);color:var(--ink);font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
+.review-count[data-status=conflict]{border:1px solid currentColor}
+.review-count[data-status=supported],.review-count[data-status=confirmed]{background:color-mix(in srgb,var(--gold) 16%,transparent);color:var(--gold)}
+.review-row{margin:8px 0 16px;padding-left:14px;border-left:2px solid var(--rule);max-width:84ch}
+.review-row details{border:0}
+.device-reviews{padding-left:12px}

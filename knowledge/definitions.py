@@ -79,6 +79,8 @@ class Hypothesis:
     against: str
     limitation: str
     version: int = 1
+    verification: str = ''
+    next_step: str = ''
 
 
 @dataclass(frozen=True, slots=True)

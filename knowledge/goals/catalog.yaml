@@ -16,6 +16,7 @@
     - {hypothesis: H_STOP, priority: 10}
     - {hypothesis: H_LIMIT, priority: 20}
     - {hypothesis: H_PERFORMANCE, priority: 30}
+    - {hypothesis: H_WIND, priority: 40}
 - id: F03
   title: Приоритеты проверок парка
   classes: [Farm]
@@ -70,6 +71,8 @@
   required: [F14]
   outputs: [comparable_hours, temperature_series]
 - id: F10
+  alternatives:
+    - {hypothesis: H_PRESSURE, priority: 10}
   title: Сопутствующие признаки нагрева масла
   classes: [Turbine, Gearbox, Lubrication]
   entry: targeted
@@ -84,6 +87,8 @@
   required: [F14]
   outputs: [power_bins, sample_sizes]
 - id: F12
+  alternatives:
+    - {hypothesis: H_SECTOR, priority: 10}
   title: Зависимость отставания от направления ветра
   classes: [Farm, Turbine]
   entry: targeted

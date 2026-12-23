@@ -266,8 +266,6 @@ def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:
     total = series[job.scope, TOTAL_LOSS_CHANNEL].values if energy else ()
     rows = job.data.journal(job.scope)
     matched = set()
-    if not rows:
-        return matched
     bounds = Period(job.period.start - STEP, job.period.end)
     spans = merge_stops((event for event, _ in rows if event.device == job.device), bounds)
     span_index = deviations = matches = 0
@@ -278,6 +276,17 @@ def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:
         elif actual is None or reference is None or actual >= reference:
             continue
         deviations += 1
+        moment = job.period.start + index * STEP
+        while span_index < len(spans) and spans[span_index].end <= moment - STEP:
+            span_index += 1
+        window = 'outside'
+        if span_index < len(spans):
+            stop = spans[span_index]
+            if stop.start <= moment - STEP and stop.end >= moment + STEP:
+                window = 'closed'
+            elif stop.start < moment + STEP:
+                window = 'edge'
+        job.memory.current.stop_windows[index] = window
         if actual is None or actual > 0 or reference is None or reference <= 0:
             continue
         if energy and (
@@ -286,14 +295,12 @@ def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:
             or series[job.scope, TURBINE + 'curtailment_kwh'].values[index] != 0
         ):
             continue
-        moment = job.period.start + index * STEP
-        while span_index < len(spans) and spans[span_index].end < moment + STEP:
-            span_index += 1
-        if span_index < len(spans) and spans[span_index].start <= moment - STEP:
+        if window == 'closed':
+            job.memory.current.stop_windows[index] = 'aligned'
             matches += 1
             matched.add(index)
 
-    if not deviations:
+    if not deviations or not rows:
         return matched
     job.sources[Source('Stop и SCADA', '1', 'docs/decisions/014-answer-coverage.md')] = None
     archives = {}
@@ -308,6 +315,9 @@ def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:
         f'В {matches} из {deviations} интервалов с отклонением зарегистрирован закрытый '
         f'Stop при неположительной мощности и положительном ориентире.{condition} '
         'Для выяснения причины остановки проверьте журнал обслуживания.'
+    ) if matches else (
+        f'Среди {deviations} меток с отклонением нет полного совпадения с закрытым Stop '
+        'по проверенным условиям. Краткие остановки возможны.'
     )
     if matches:
         job.memory.current.aligned = True
@@ -417,9 +427,9 @@ def _lag_episodes(job: Calculation, times: list[datetime]) -> None:
             energy_kwh += (potential[index] - power[index]) / 6
             limit = setpoint[index]
             if limit is not None and 0 <= limit < potential[index] and power[index] <= limit * tolerance:
-                signs['ограничение уставкой'] += 1
+                signs['мощность не превышала пониженную уставку с учётом допуска'] += 1
             else:
-                signs['без остановки и ограничения'] += 1
+                signs['явный признак ограничения уставкой не найден'] += 1
         overlaps = any(stop.start < episode[-1] + STEP and stop.end > episode[0] for stop in stops)
         sign = 'в это время была остановка' if overlaps else signs.most_common(1)[0][0]
         episodes.append((energy_kwh, episode, sign))
@@ -867,7 +877,7 @@ OPERATIONS = {
     ),
     'losses': Operation(
         losses, ('positive_kwh', 'negative_kwh', 'balance_kwh', 'largest_signed_residual_kwh',
-                 'absolute_residual_kwh', 'deviations', 'stop_intervals',
+                 'absolute_residual_kwh', 'deviations', 'stop_intervals', 'verified_windows',
                  'stop_kwh', 'limit_kwh', 'lagging_kwh', 'unexplained_kwh',
                  'stop_share', 'limit_share', 'lagging_share', 'unexplained_share'),
         ('limit_tolerance',),
@@ -891,7 +901,7 @@ OPERATIONS = {
     ),
     'low_power': Operation(
         low_power, ('deficit_kw', 'deficit_at', 'intervals', 'deviations', 'stop_intervals',
-                    'lag_seconds', 'episode_kwh'), ('load_fraction', 'limit_tolerance'),
+                    'lag_seconds', 'episode_kwh', 'verified_windows'), ('load_fraction', 'limit_tolerance'),
     ),
     'repeats': Operation(
         repeats, ('closed_starts', 'peak_stops', 'repeated_types', 'previous_starts', 'total_starts',

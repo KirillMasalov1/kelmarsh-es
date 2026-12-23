@@ -132,3 +132,9 @@ prior_steps — число предшествующих десятиминутн
 
 [events/messages.yaml](events/messages.yaml) переводит сообщения журнала. Загрузчик передаёт карту в Bundle.messages,
 расчёты добавляют перевод к коду и оригиналу. Сообщение без перевода показывается как в журнале.
+
+В hypotheses/catalog.yaml поле verification задаёт метод проверки меток
+(stop, limit, performance, wind) либо существующее правило OIL.01 или SECTOR.01.
+next_step задаёт следующую проверку. Поля support и against описывают
+критерии для специалиста. Фактические свидетельства возвращаются отдельно.
+См. [ADR-018](../docs/decisions/018-verification.md).

@@ -190,6 +190,19 @@ def _build(root: Path, manifest: dict, source: Source) -> Bundle:
     hypotheses_by_goal = {
         goal.id: {item.hypothesis for item in goal.alternatives} for goal in search.goals
     }
+    for item in search.hypotheses:
+        if not item.verification:
+            continue
+        owners = [plan for plan in execution if item.id in hypotheses_by_goal[plan.goal]]
+        for plan in owners:
+            if '.' in item.verification:
+                require(not plan.explanation and any(
+                    production.rule.id == item.verification and production.rule.goal == plan.goal
+                    for production in productions
+                ), f'Нет проверяющего правила для {item.id}')
+            else:
+                require(plan.explanation and plan.operation in ('losses', 'low_power'),
+                        f'Нет проверки отклонений для {item.id}')
     emitted = {key for production in productions for key in production.produces}
     for plan in execution:
         for hypothesis, key in plan.confirmations:

@@ -111,6 +111,38 @@ class EngineTests(unittest.TestCase):
                             and 'критерий' in line for line in report.explanations))
         self.assertFalse(any('Причина подтверждена' in item.text for item in report.findings))
 
+    def test_interval_verification(self) -> None:
+        """На одной машине остановка, конфликт и пропуск остаются разными исходами."""
+        def readings(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            values = {
+                'power_kw': (0, 25, None), 'rotor_rpm': (0, 10, 0),
+                'potential_kw': (100, 100, 100), 'lost_kwh': (10, 10, 10),
+                'downtime_kwh': (10, 10, 10), 'curtailment_kwh': (0, 0, 0),
+                'performance_kwh': (0, 0, 0),
+            }
+            result = []
+            for fact in self.read(metrics):
+                index = (fact.scope.period.start - START) // STEP
+                column = values.get(fact.key.split('.')[-1])
+                value = column[index] if column else fact.value
+                result.append(replace(fact, value=value,
+                                      quality=Quality.VALID if value is not None else Quality.MISSING))
+            return tuple(result)
+
+        event = Event('1', START - STEP, PERIOD.end, 'Stop', None, None)
+        memory = infer(plan_checks(self.request, self.catalog), self.catalog, readings,
+                       events=lambda scope: ((event, SOURCE),))
+        report = explain(Analysis(self.request, (SOURCE,), memory))
+        outcome, = report.outcomes
+        stops = [item for item in outcome.verifications if item.hypothesis == 'H_STOP']
+        self.assertEqual({item.status for item in stops}, {'confirmed', 'conflict', 'insufficient'})
+        self.assertEqual(sum(item.count for item in stops), 3)
+        self.assertEqual(outcome.cause, 'conflict')
+        self.assertTrue(any('1 из 3' in line for line in outcome.answer))
+        self.assertFalse(any('Причина подтверждена' in item.text for item in report.findings))
+        for item in stops:
+            self.assertIn(item.decision_id, {decision.id for decision in report.decisions})
+
     def test_loss_shares(self) -> None:
         """Группы складываются в недовыработку, пилотный вывод требует большинства."""
         memory = infer((Check('F02', self.request.scope),), self.catalog, self.read)

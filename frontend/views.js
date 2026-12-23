@@ -134,9 +134,9 @@ function metricsView(report, assets, demo) {
 /* Оговорка о причине нужна только там, где сервер её искал. */
 const CAUSE = {
   confirmed: 'Причина подтверждена по критерию проверки.',
-  supported: 'Это распределение по признакам. Саму причину данные не доказывают.',
+  supported: 'Есть свидетельства по отдельным интервалам. Общая причина за весь период не установлена.',
   unconfirmed: 'Причину по этим данным установить нельзя.',
-  conflict: 'Данные о причине противоречат друг другу.',
+  conflict: 'Есть противоречивые данные. Перед выводом о причине проверьте спорные интервалы.',
 };
 
 const stamp = (value) => value.slice(0, 16).replace('T', ' ');
@@ -223,6 +223,55 @@ function figures(goal, report, name) {
           fact.key === 'F14.present' && fact.coverage ? ' · пригодно ' + number(fact.coverage.usable) : null))));
 }
 
+const REVIEW_STATUS = {
+  conflict: 'Противоречие', confirmed: 'Остановка подтверждена', supported: 'Есть поддержка',
+  refuted: 'Уставка исключена', against: 'Есть доводы против',
+  insufficient: 'Не хватает данных', unchecked: 'Сравнение исключено',
+};
+const REVIEW_UNITS = { interval: 'меток', episode: 'эпизодов', comparison: 'сравнений' };
+
+/* Группы и статусы определяет сервер. У каждой машины свой набор примеров. */
+function verificationPanel(outcome, index, name, links) {
+  if (!outcome.verifications?.length) return null;
+  const devices = new Map();
+  for (const item of outcome.verifications) {
+    const device = item.example.object_id;
+    if (!devices.has(device)) devices.set(device, new Map());
+    const groups = devices.get(device);
+    if (!groups.has(item.hypothesis)) groups.set(item.hypothesis, []);
+    groups.get(item.hypothesis).push(item);
+  }
+  function review(items) {
+    const first = items[0];
+    const totals = new Map();
+    for (const item of items) totals.set(item.status, (totals.get(item.status) || 0) + item.count);
+    const order = Object.keys(REVIEW_STATUS).filter(status => totals.has(status));
+    const summary = el('span', { class: 'review-title' }, el('strong', {}, 'Версия · ' + first.statement),
+      el('span', { class: 'review-counts' }, ...order.map(status =>
+        el('span', { class: 'review-count', 'data-status': status },
+          REVIEW_STATUS[status] + ' · ' + number(totals.get(status))))));
+    return lazy(summary, 'review-body', () => [
+      ...order.flatMap(status => items.filter(item => item.status === status).map(item =>
+        el('div', { class: 'review-row' },
+          el('b', {}, REVIEW_STATUS[status] + ' · ' + REVIEW_UNITS[item.unit] + ' ' + number(item.count)),
+          el('p', {}, item.reason),
+          el('p', { class: 'meaning' }, (item.count > 1 ? 'Первый пример · ' : '') + interval(item.example.period)),
+          el('p', {}, item.measurements),
+          lazy('Данные проверки', 'grounds', () => [evidence(item.decision_id, index, true)])))),
+      ...[...new Set(items.map(item => item.next_step))].map(action =>
+        el('p', { class: 'advice' }, ...links(action))),
+    ]);
+  }
+  return el('section', { class: 'verification' }, el('h4', {}, 'Проверка гипотез'),
+    el('p', { class: 'meaning' }, outcome.verifications[0].unit === 'interval'
+      ? 'Числа показывают количество десятиминутных меток. Одну метку проверяем по разным версиям. Складывать их между версиями нельзя.'
+      : 'Единица проверки — ' + (outcome.verifications[0].unit === 'episode' ? 'эпизод нагрева.' : 'пара машин в одном диапазоне ветра.')),
+    ...Array.from(devices, ([device, groups]) => {
+      const render = () => Array.from(groups.values(), review);
+      return devices.size === 1 ? el('div', {}, ...render()) : lazy(name(device), 'device-reviews', render);
+    }));
+}
+
 /* Ответ словами приходит с сервера. Ниже — график, совет и свёрнутые цифры с основаниями. */
 function questionResult(outcome, heading, report, index, name, links) {
   const goal = outcome.check.goal;
@@ -243,6 +292,7 @@ function questionResult(outcome, heading, report, index, name, links) {
     goal === 'F01' ? monthly(report, name) : null,
     ...(lead ? [] : lines),
     CAUSE[outcome.cause] && el('p', { class: 'meaning' }, CAUSE[outcome.cause]),
+    verificationPanel(outcome, index, name, links),
     ...advices(related, index).map(({ text, devices }) => {
       const others = [...devices].filter((device) => device !== report.request.scope.object_id).map(name);
       return el('p', { class: 'advice' }, el('b', {}, others.length ? `Что сделать (${others.join(', ')}). ` : 'Что сделать. '), ...links(text));

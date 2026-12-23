@@ -72,6 +72,12 @@ def load_search(root: Path = ROOT, *, classes: set[str] | None = None) -> Search
         for row in read_catalog(root / 'hypotheses/catalog.yaml'):
             for key in ('statement', 'support', 'against', 'limitation'):
                 nonempty_text(row[key])
+            if 'verification' in row:
+                nonempty_text(row['next_step'])
+                if row['verification'] not in (
+                    'stop', 'limit', 'performance', 'wind', 'OIL.01', 'SECTOR.01',
+                ):
+                    raise ContractError('Неизвестный способ проверки гипотезы')
             hypotheses.append(Hypothesis(**{
                 **row, 'checks': unique_names(row['checks']),
                 'version': positive_integer(row.get('version', 1)),
