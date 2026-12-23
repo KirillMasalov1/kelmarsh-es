@@ -164,12 +164,16 @@ class Catalog:
         """
         self.classes(object_id)
         headers = {signal.key: signal.header for signal in self.bundle.signals}
-        keys = tuple(dict.fromkeys(
-            link.target for link in self.relations(object_id, 'CHARACTERIZED_BY')
-            if link.target in headers and link.target.partition('.')[0].endswith('_measurements')
-        ))
         device = object_id
         farm = self.incoming('Farm', 'INSTANCE_OF')[0].subject
+        # Свои каналы идут первыми, затем каналы частей: у турбины видны и её узлы.
+        parts = [object_id] if object_id != farm else []
+        for part in parts:
+            parts.extend(edge.subject for edge in self.incoming(part, 'PART_OF'))
+        keys = tuple(dict.fromkeys(
+            link.target for part in parts for link in self.relations(part, 'CHARACTERIZED_BY')
+            if link.target in headers and link.target.partition('.')[0].endswith('_measurements')
+        ))
         while parents := self.relations(device, 'PART_OF'):
             if parents[0].target == farm:
                 break
