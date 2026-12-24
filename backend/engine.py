@@ -28,6 +28,13 @@ FINISHED = set(SEVERITY)
 def plan_checks(request: Request, catalog: Catalog) -> tuple[Check, ...]:
     """Выбрать корневые цели в порядке запроса или обзорного каталога.
 
+    Args:
+        request: Запрос экспертизы с идентификатором запуска.
+        catalog: Проверенный каталог оборудования и знаний.
+
+    Returns:
+        Начальные проверки в порядке запроса или каталога.
+
     Raises:
         ContractError: Режим, цель или выбранный объект несовместимы.
     """
@@ -46,7 +53,16 @@ def plan_checks(request: Request, catalog: Catalog) -> tuple[Check, ...]:
 
 
 def _resolve_objects(catalog: Catalog, object_id: str, owner: str) -> tuple[str, ...]:
-    """Искать свой класс, ближайшего владельца или подходящие части исходного объекта."""
+    """Искать свой класс, ближайшего владельца или подходящие части исходного объекта.
+
+    Args:
+        catalog: Проверенный каталог оборудования и знаний.
+        object_id: Идентификатор объекта в каталоге.
+        owner: Требуемый класс исполнителя.
+
+    Returns:
+        Идентификаторы исполнителей в отсортированном порядке.
+    """
     current = object_id
     visited = set()
     while current not in visited:
@@ -77,7 +93,13 @@ class _Search:
     """Граф одного запроса. При завершении узла пробуждаются только его родители."""
 
     def __init__(self, catalog: Catalog, data: Snapshot, limit: int) -> None:
-        """Подготовить очередь одного запроса и граф ожидания подцелей."""
+        """Подготовить очередь одного запроса и граф ожидания подцелей.
+
+        Args:
+            catalog: Проверенный каталог оборудования и знаний.
+            data: Снимок данных и журналов на время анализа.
+            limit: Предел числа уникальных задач запуска.
+        """
         self.catalog = catalog
         self.data = data
         self.limit = limit
@@ -94,7 +116,16 @@ class _Search:
         self.supplements: dict[Task, Task] = {}
 
     def route(self, check: Check, channels: tuple[str, ...] | None = None) -> tuple[Task, ...]:
-        """Сохранить область вопроса и определить исполнителей по отношению PART_OF."""
+        """Сохранить область вопроса и определить исполнителей по отношению PART_OF.
+
+        Args:
+            check: Цель проверки с объектом и периодом.
+            channels: Выбранные каналы для проекции на исполнителя.
+
+        Returns:
+            Задачи по подходящим объектам. При отсутствии исполнителей записывается
+                ограничение.
+        """
         plan = self.plans[check.goal]
         original = check.scope.object_id
         tasks = []
@@ -127,7 +158,15 @@ class _Search:
         return tuple(tasks)
 
     def enqueue(self, task: Task, priority: int) -> None:
-        """Отдать предпочтение меньшему приоритету, затем ID и области."""
+        """Отдать предпочтение меньшему приоритету, затем ID и области.
+
+        Args:
+            task: Проверка с выбранным набором каналов.
+            priority: Приоритет очереди. Меньшее число выполняется раньше.
+
+        Raises:
+            ContractError: Превышен предел числа проверок.
+        """
         if task not in self.memory.states and len(self.memory.states) >= self.limit:
             raise ContractError('Исчерпан предел проверок')
         self.memory.states[task] = Status.PENDING
@@ -137,7 +176,16 @@ class _Search:
                               check.scope.period.start, next(self.sequence), task))
 
     def wait_for(self, parent: Task, targets: tuple[Check, ...], priority: int) -> bool:
-        """Присоединить подцели без обратных рёбер и повторного исполнения."""
+        """Присоединить подцели без обратных рёбер и повторного исполнения.
+
+        Args:
+            parent: Родительская проверка.
+            targets: Подцели, которые нужно проверить.
+            priority: Приоритет очереди. Меньшее число выполняется раньше.
+
+        Returns:
+            True, если родитель ожидает хотя бы одну подзадачу.
+        """
         for check in targets:
             children = self.route(check, parent.channels)
             for child in children:
@@ -168,7 +216,12 @@ class _Search:
         return False
 
     def receive(self, parent: Task, child: Task) -> None:
-        """Передать результат и ограничения завершённой ветви её потребителю."""
+        """Передать результат и ограничения завершённой ветви её потребителю.
+
+        Args:
+            parent: Родительская проверка.
+            child: Завершившаяся дочерняя задача.
+        """
         result = self.memory.results[parent]
         child_result = self.memory.results[child]
         result.available.update(child_result.available)
@@ -180,7 +233,14 @@ class _Search:
         result.conflict |= child_result.conflict
 
     def advance(self, task: Task) -> Status | None:
-        """Пройти AND, вычисление и OR до ближайшего ожидания или завершения."""
+        """Пройти AND, вычисление и OR до ближайшего ожидания или завершения.
+
+        Args:
+            task: Проверка с выбранным набором каналов.
+
+        Returns:
+            Итоговый статус или None, если проверка ожидает продолжения.
+        """
         check = task.check
         goal = self.catalog.goal(check.goal)
         plan = self.plans[check.goal]
@@ -316,7 +376,17 @@ class _Search:
         return Status.PARTIAL if result.limited else Status.RESOLVED
 
     def run(self, roots: tuple[Check, ...]) -> Memory:
-        """Запустить независимые корни и дождаться возврата всех зависимостей."""
+        """Запустить независимые корни и дождаться возврата всех зависимостей.
+
+        Args:
+            roots: Начальные проверки запроса.
+
+        Returns:
+            Рабочая память с результатами и порядком завершения задач.
+
+        Raises:
+            ContractError: Поиск завершился с незакрытыми зависимостями или превышен лимит.
+        """
         completed: dict[Check, None] = {}
         routes = {check: self.route(check) for check in roots}
         self.requested = {task for tasks in routes.values() for task in tasks}
@@ -402,7 +472,15 @@ class _Search:
                     ),)
 
     def outcome(self, root: Check, tasks: tuple[Task, ...]) -> Outcome:
-        """Свести состояния исполнителей вопроса. Без маршрута данных недостаточно."""
+        """Свести состояния исполнителей вопроса. Без маршрута данных недостаточно.
+
+        Args:
+            root: Исходный вопрос пользователя.
+            tasks: Задачи, выполняющие вопрос на конкретных объектах.
+
+        Returns:
+            Итог вопроса с проверками и местами диагностических версий.
+        """
         states = {self.memory.states[task] for task in tasks} or {Status.INSUFFICIENT}
         if Status.INSUFFICIENT in states and states & {
             Status.RESOLVED, Status.PARTIAL, Status.EXHAUSTED,
@@ -458,6 +536,10 @@ def infer(
 
     Returns:
         Факты, основания и порядок завершения без общего кэша исходных рядов.
+
+    Raises:
+        ContractError: Размер порции меньше одного окна, превышен лимит проверок или
+            остались незавершённые зависимости.
     """
     if chunk_steps < 1:
         raise ContractError('Порция должна содержать хотя бы одно окно')

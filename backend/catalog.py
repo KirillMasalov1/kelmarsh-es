@@ -40,7 +40,12 @@ class Catalog:
         init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        """Проверить уникальность фреймов и правил, построить индексы связей."""
+        """Проверить уникальность фреймов и правил, построить индексы связей.
+
+        Raises:
+            ContractError: Повторяется идентификатор фрейма или версия правила либо
+                связь ведёт к неизвестному объекту.
+        """
         frames: dict[str, Frame] = {}
         for frame in (*self.bundle.frames, *self.assets):
             if frame.id in frames:
@@ -74,7 +79,11 @@ class Catalog:
         return self.bundle.version
 
     def frame(self, object_id: str) -> Frame:
-        """Получить фрейм по ID или вызвать ContractError для неизвестного ID."""
+        """Получить фрейм по ID или вызвать ContractError для неизвестного ID.
+
+        Raises:
+            ContractError: Объект не найден в каталоге.
+        """
         try:
             return self._frames[object_id]
         except KeyError:
@@ -91,7 +100,12 @@ class Catalog:
         return self._incoming.get((object_id, predicate), ())
 
     def classes(self, object_id: str) -> tuple[str, ...]:
-        """Вернуть класс экземпляра и его предков от конкретного к общему."""
+        """Вернуть класс экземпляра и его предков от конкретного к общему.
+
+        Raises:
+            ContractError: Класс объекта не определён однозначно или цепочка содержит
+                цикл.
+        """
         links = self.relations(object_id, 'INSTANCE_OF')
         if len(links) != 1:
             raise ContractError(f'Объект {object_id} должен иметь ровно один класс')
@@ -109,6 +123,14 @@ class Catalog:
 
         Без рабочего пространства обзор объединяет оба набора. Для прямого
         запроса доступны все публичные цели независимо от окна интерфейса.
+
+        Args:
+            scope: Объект и полуоткрытый период [start, end) в UTC.
+            mode: Режим выбора вопросов.
+            workspace: Рабочее пространство для обзора, если оно выбрано.
+
+        Returns:
+            Корневые проверки в порядке каталога.
         """
         classes = set(self.classes(scope.object_id))
         checks = []
@@ -122,7 +144,11 @@ class Catalog:
         return tuple(checks)
 
     def goal(self, goal_id: str) -> Goal:
-        """Получить описание цели из общего индекса планировщика и отбора правил."""
+        """Получить описание цели из общего индекса планировщика и отбора правил.
+
+        Raises:
+            ContractError: Цель отсутствует в каталоге.
+        """
         try:
             return self._goals[goal_id]
         except KeyError:
@@ -133,6 +159,9 @@ class Catalog:
 
         Парк идёт первым, затем устройства в порядке паспортов, за каждым —
         его узлы. Родитель всегда стоит раньше своих частей.
+
+        Returns:
+            Парк, устройства и узлы в порядке показа.
         """
         farm = self.frame(self.incoming('Farm', 'INSTANCE_OF')[0].subject)
         titles = dict(self.bundle.schema.titles)
@@ -157,6 +186,12 @@ class Catalog:
     def goals(self, scope: Scope) -> tuple[Option, ...]:
         """Перечислить цели, доступные пользователю для объекта в целевом режиме.
 
+        Args:
+            scope: Объект и полуоткрытый период [start, end) в UTC.
+
+        Returns:
+            Вопросы, доступные для выбранного объекта.
+
         Raises:
             ContractError: объект отсутствует в каталоге.
         """
@@ -173,6 +208,9 @@ class Catalog:
 
         Узел читает измерения устройства, в состав которого входит. У парка
         своих измерений нет, поэтому для него каналов нет.
+
+        Args:
+            object_id: Идентификатор объекта в каталоге.
 
         Returns:
             ID устройства и каналы в порядке связей БЗ.
@@ -199,7 +237,11 @@ class Catalog:
         return device, tuple(Option(key, headers[key]) for key in keys)
 
     def production(self, rule: Rule) -> Production:
-        """Найти операцию и разрешённые выходы по ID и версии правила."""
+        """Найти операцию и разрешённые выходы по ID и версии правила.
+
+        Raises:
+            ContractError: Правило отсутствует в каталоге.
+        """
         try:
             return self._productions[rule.id, rule.version]
         except KeyError:
@@ -210,6 +252,12 @@ class Catalog:
 
         Порядок поставки Bundle уже учитывает зависимости между правилами,
         поэтому он сохраняется. Правила других классов объекта пропускаются.
+
+        Args:
+            check: Цель проверки с объектом и периодом.
+
+        Returns:
+            Применимые правила в порядке зависимостей.
         """
         self.goal(check.goal)
         chain = self.classes(check.scope.object_id)
@@ -227,7 +275,17 @@ def _title(frame: Frame, key: str) -> str:
 
 def _check_properties(device: Frame, chain: tuple[str, ...], schema: Schema,
                       slots: dict[tuple[str, str], Slot]) -> None:
-    """Сверить паспорт устройства с объявленными статическими слотами."""
+    """Сверить паспорт устройства с объявленными статическими слотами.
+
+    Args:
+        device: Паспорт устройства с характеристиками.
+        chain: Цепочка классов объекта.
+        schema: Схема классов и свойств базы знаний.
+        slots: Допустимые свойства классов.
+
+    Raises:
+        ContractError: Свойства паспорта повторяются или нарушают схему.
+    """
     attributes = {attribute.key: attribute for attribute in schema.attributes
                   if attribute.owner in chain}
     keys = [prop.key for prop in device.properties]
@@ -260,8 +318,15 @@ def _is_iso_date(value: str) -> bool:
 def _device_class(device: Frame, schema: Schema) -> tuple[str, Model | None, Property]:
     """Выбрать класс по виду устройства, а при известной модели по изготовителю и модели.
 
+    Args:
+        device: Паспорт устройства с характеристиками.
+        schema: Схема классов и свойств базы знаний.
+
     Returns:
         Класс экземпляра, шаблон модели или None и свойство, на котором основан класс.
+
+    Raises:
+        ContractError: Не удалось определить класс по паспорту устройства.
     """
     props = {prop.key: prop for prop in device.properties}
     kind = props.get('kind')
@@ -287,6 +352,14 @@ def build_catalog(
     с ID вида «устройство/путь» и связи шаблона. Неизвестная модель остаётся
     базовым классом без узлов. Паспортные свойства сверяются со слотами.
 
+    Args:
+        bundle: Проверенная поставка базы знаний.
+        assets: Паспорта оборудования из базы данных.
+        scada_years: Годы с загруженными архивами SCADA.
+
+    Returns:
+        Каталог с привязками объектов, каналов и целей.
+
     Raises:
         ContractError: Bundle без схемы, повтор ID, неизвестный вид устройства,
             несовместимое или недостающее паспортное свойство, неизвестный канал.
@@ -305,14 +378,33 @@ def build_catalog(
     origin = Source(bundle.version.name, bundle.version.version, 'frames/classes.yaml')
 
     def ancestors(class_id: str) -> tuple[str, ...]:
-        """Развернуть проверенную иерархию от класса до корня для привязки слотов."""
+        """Развернуть проверенную иерархию от класса до корня для привязки слотов.
+
+        Args:
+            class_id: Идентификатор класса.
+
+        Returns:
+            Цепочка классов от исходного до корневого.
+        """
         chain = [class_id]
         while chain[-1] in parents:
             chain.append(parents[chain[-1]])
         return tuple(chain)
 
     def characterize(owner_id: str, class_id: str, bound: tuple[Slot, ...]) -> list[Relation]:
-        """Связать владельца с каналами слотов его классов и привязок позиции."""
+        """Связать владельца с каналами слотов его классов и привязок позиции.
+
+        Args:
+            owner_id: Идентификатор владельца характеристик.
+            class_id: Идентификатор класса.
+            bound: Привязки характеристик объекта.
+
+        Returns:
+            Связи объекта с характеристиками.
+
+        Raises:
+            ContractError: Привязка канала несовместима с классом объекта.
+        """
         declared = [slot for owner in ancestors(class_id) for slot in class_slots[owner]]
         declared.extend(bound)
         keys = [slot.signal for slot in declared if slot.signal]

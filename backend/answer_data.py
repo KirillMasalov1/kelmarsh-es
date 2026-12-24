@@ -30,12 +30,29 @@ AnswerValue = Scalar | DisplayValue | AnswerRow
 
 
 def format_as(style: str, *arguments: AnswerValue) -> DisplayValue:
-    """Указать представление числового значения, даты или списка."""
+    """Указать представление числового значения, даты или списка.
+
+    Args:
+        style: Способ отображения значения.
+        *arguments: Аргументы выбранного форматирования.
+
+    Returns:
+        Значение с указанием способа форматирования.
+    """
     return DisplayValue(style, arguments)
 
 
 def row(key: str, *, section: str | None = None, **values: AnswerValue) -> AnswerRow:
-    """Передать параметры текста БЗ без подстановки."""
+    """Передать параметры текста БЗ без подстановки.
+
+    Args:
+        key: Ключ текста в базе знаний.
+        section: Раздел ответа. По умолчанию используется ключ шаблона.
+        **values: Именованные параметры для подстановки в шаблон.
+
+    Returns:
+        Строка с ключом шаблона и параметрами.
+    """
     return AnswerRow(section or key, f'text.{key}', tuple(values.items()))
 
 
@@ -67,7 +84,13 @@ class OutcomeFacts:
     def __init__(
         self, outcome: Outcome, memory: Memory, index: AnswerIndex | None = None,
     ) -> None:
-        """Определить исполнителей вопроса по записи маршрута в памяти."""
+        """Определить исполнителей вопроса по записи маршрута в памяти.
+
+        Args:
+            outcome: Результат одного вопроса.
+            memory: Факты и решения текущего запуска.
+            index: Индекс фактов и решений текущего запуска.
+        """
         self.outcome = outcome
         self.scope = outcome.check.scope
         self.goal = outcome.check.goal
@@ -78,25 +101,56 @@ class OutcomeFacts:
         self.several = len(self.devices) > 1
 
     def rows(self, slot: str, device: str | None = None) -> list[Fact]:
-        """Найти известные значения показателя. Ключ с точкой относится к другой цели."""
+        """Найти известные значения показателя. Ключ с точкой относится к другой цели.
+
+        Args:
+            slot: Имя выходного показателя цели.
+            device: Идентификатор машины. При None фильтр по машине не применяется.
+
+        Returns:
+            Факты с известными значениями в порядке записи.
+        """
         key = slot if '.' in slot else f'{self.goal}.{slot}'
         return [fact for fact in self.index.rows[key] if fact.scope.object_id in self.owners
                 and (device is None or fact.scope.object_id == device)]
 
     def period_fact(self, slot: str, device: str | None = None) -> Fact | None:
-        """Найти итог за весь период запроса, исключая эпизоды и группы."""
+        """Найти итог за весь период запроса, исключая эпизоды и группы.
+
+        Args:
+            slot: Имя выходного показателя цели.
+            device: Идентификатор машины. При None фильтр по машине не применяется.
+
+        Returns:
+            Итог без дополнительного контекста или None при отсутствии.
+        """
         for fact in self.rows(slot, device):
             if fact.scope.period == self.scope.period and not fact.context:
                 return fact
         return None
 
     def value(self, slot: str, device: str | None = None) -> Scalar | None:
-        """Получить значение за период, сохраняя пропуски."""
+        """Получить значение за период, сохраняя пропуски.
+
+        Args:
+            slot: Имя выходного показателя цели.
+            device: Идентификатор машины. При None фильтр по машине не применяется.
+
+        Returns:
+            Значение итогового факта или None при отсутствии.
+        """
         fact = self.period_fact(slot, device)
         return fact.value if fact else None
 
     def by_device(self, slot: str) -> list[tuple[str, float]]:
-        """Упорядочить машины по убыванию показателя за период."""
+        """Упорядочить машины по убыванию показателя за период.
+
+        Args:
+            slot: Имя выходного показателя цели.
+
+        Returns:
+            Пары идентификатора машины и числового значения.
+        """
         pairs = [(device, self.value(slot, device)) for device in self.devices]
         return sorted((pair for pair in pairs if pair[1] is not None),
                       key=lambda pair: (-pair[1], pair[0]))
@@ -106,12 +160,22 @@ class OutcomeFacts:
 
         Память хранит один пример на машину, правило и контекст. Поэтому метод
         годится для показателей с контекстом, а эпизоды считает сама операция.
+
+        Returns:
+            Факты, использованные в сохранённых примерах сработавших правил.
         """
         return [fact for fact in self.index.matches[self.goal]
                 if fact.scope.object_id in self.devices]
 
     def owner(self, fact: Fact) -> str:
-        """Идентификатор машины для подписи в отчёте парка."""
+        """Идентификатор машины для подписи в отчёте парка.
+
+        Args:
+            fact: Факт с областью, значением и качеством.
+
+        Returns:
+            Идентификатор объекта для группового ответа или пустая строка.
+        """
         return fact.scope.object_id if self.several else ''
 
 
@@ -145,7 +209,14 @@ def _monthly_energy(data: OutcomeFacts) -> list[AnswerRow]:
         ))
 
     def month(period: Period) -> DisplayValue:
-        """Данные для подписи календарного месяца и его наблюдаемой энергии."""
+        """Данные для подписи календарного месяца и его наблюдаемой энергии.
+
+        Args:
+            period: Период для подписи месяца.
+
+        Returns:
+            Месяц с годом и границами неполного периода.
+        """
         return format_as('pattern', '{}, {}', format_as('month', period.start),
                        format_as('energy', 1000 * periods[period]))
 
@@ -181,7 +252,15 @@ def _monthly_energy(data: OutcomeFacts) -> list[AnswerRow]:
 
 
 def _zero_answer(data: OutcomeFacts, metric: Fact | None) -> list[AnswerRow]:
-    """Выбрать текст БЗ по итогу движка и покрытию нулевого показателя."""
+    """Выбрать текст БЗ по итогу движка и покрытию нулевого показателя.
+
+    Args:
+        data: Факты и результаты проверок для текущего вопроса.
+        metric: Показатель для уточнения ответа, если он доступен.
+
+    Returns:
+        Строки о нулевом отклонении или ограниченном покрытии.
+    """
     if metric is None:
         return [AnswerRow('missing', 'answer.missing')]
     if data.outcome.cause == 'no_deviation':
@@ -568,7 +647,17 @@ _PREPARERS: dict[str, Callable[[OutcomeFacts], list[AnswerRow]]] = {
 def prepare_answer(
     outcome: Outcome, memory: Memory, operation: str, index: AnswerIndex | None = None,
 ) -> tuple[AnswerRow, ...]:
-    """Подготовить строки известной операции, сохраняя исходные значения."""
+    """Подготовить строки известной операции, сохраняя исходные значения.
+
+    Args:
+        outcome: Результат одного вопроса.
+        memory: Факты и решения текущего запуска.
+        operation: Имя обработчика ответа из базы знаний.
+        index: Индекс фактов и решений текущего запуска.
+
+    Returns:
+        Строки ответа до подстановки значений в шаблоны.
+    """
     prepare = _PREPARERS.get(operation)
     return tuple(prepare(OutcomeFacts(outcome, memory, index))) if prepare else ()
 
@@ -590,6 +679,13 @@ def prepare_verdict(outcome: Outcome, *, association_summary: bool = False) -> t
 
     Счётчики по разным версиям и единицам не складываются. Подтверждение
     состояния ротора на метке сохраняется отдельно от причины за период.
+
+    Args:
+        outcome: Результат одного вопроса.
+        association_summary: Добавить общий вывод о связи признаков.
+
+    Returns:
+        Строки заключения с основаниями и следующим шагом, если он доступен.
     """
     reviews = outcome.verifications
     if not reviews:

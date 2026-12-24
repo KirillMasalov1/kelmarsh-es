@@ -51,7 +51,11 @@ class Channel:
         return Coverage(len(self.values), usable + self.quality_codes.count(SUSPECT), usable)
 
     def qualities(self) -> Iterator[Quality]:
-        """Пройти состояния канала в порядке меток без копии массива."""
+        """Пройти состояния канала в порядке меток без копии массива.
+
+        Yields:
+            Признаки качества в порядке меток.
+        """
         return (QUALITY_VALUES[code] for code in self.quality_codes)
 
 
@@ -69,7 +73,14 @@ class Snapshot:
 
     def __init__(self, catalog: Catalog, read: FactReader, events: EventReader | None,
                  chunk_steps: int) -> None:
-        """Подготовить кэш каналов и журналов одного запроса без обращения к БД."""
+        """Подготовить кэш каналов и журналов одного запроса без обращения к БД.
+
+        Args:
+            catalog: Проверенный каталог оборудования и знаний.
+            read: Функция порционного чтения измерений.
+            events: Функция чтения журнала, если источник доступен.
+            chunk_steps: Количество десятиминутных окон в порции.
+        """
         self.read = read
         self.events = events
         self.chunk_steps = chunk_steps
@@ -88,13 +99,31 @@ class Snapshot:
         self.loss_attributions: dict[Scope, LossAttribution] = {}
 
     def journal(self, scope: Scope) -> tuple[tuple[Event, Source], ...]:
-        """Один запрос событий для всех проверок машины и периода."""
+        """Один запрос событий для всех проверок машины и периода.
+
+        Args:
+            scope: Объект и полуоткрытый период [start, end) в UTC.
+
+        Returns:
+            События с источниками. Повторный вызов использует кэш снимка.
+        """
         if scope not in self.journals:
             self.journals[scope] = self.events(scope) if self.events else ()
         return self.journals[scope]
 
     def has_selection(self, scope: Scope, selection: str) -> bool:
-        """Проверить, есть ли выборка для дополнительной проверки из БЗ."""
+        """Проверить, есть ли выборка для дополнительной проверки из БЗ.
+
+        Args:
+            scope: Объект и полуоткрытый период [start, end) в UTC.
+            selection: Тип сохранённой выборки для дополнительной проверки.
+
+        Returns:
+            True при наличии сохранённой выборки нужного типа.
+
+        Raises:
+            ContractError: Неизвестный тип выборки.
+        """
         if selection == 'hot_runs':
             return bool(self.hot_runs.get(scope))
         if selection == 'wind_pairs':
@@ -102,7 +131,15 @@ class Snapshot:
         raise ContractError(f'Неизвестная выборка {selection}')
 
     def load(self, scope: Scope, keys: tuple[str, ...]) -> dict[str, Channel]:
-        """Читать отсутствующие каналы порциями, сохраняя компактные значения по меткам."""
+        """Читать отсутствующие каналы порциями, сохраняя компактные значения по меткам.
+
+        Args:
+            scope: Объект и полуоткрытый период [start, end) в UTC.
+            keys: Ключи каналов в порядке запроса.
+
+        Returns:
+            Каналы по ключам с пропусками на сетке периода.
+        """
         missing = tuple(key for key in keys if (scope, key) not in self.series)
         count = (scope.period.end - scope.period.start) // STEP
         for key in missing:
@@ -139,7 +176,14 @@ class Calculation:
     """Контекст операции. Хранит область, правила и версии входов для её результатов."""
 
     def __init__(self, task: Task, plan: Execution, data: Snapshot, memory: WorkingMemory) -> None:
-        """Связать проверку с планом БЗ, версиями расчётов и памятью запуска."""
+        """Связать проверку с планом БЗ, версиями расчётов и памятью запуска.
+
+        Args:
+            task: Проверка с выбранным набором каналов.
+            plan: План исполнения цели из базы знаний.
+            data: Снимок измерений и журнала текущего запроса.
+            memory: Факты и решения текущего запуска.
+        """
         self.check = task.check
         self.scope = task.check.scope
         self.period = self.scope.period
@@ -169,7 +213,15 @@ class Calculation:
             self.memory.current.limited = limited
 
     def read(self, device: str, keys: tuple[str, ...]) -> dict[str, Channel]:
-        """Получить ряды за период проверки и запомнить фактические источники."""
+        """Получить ряды за период проверки и запомнить фактические источники.
+
+        Args:
+            device: Идентификатор машины для чтения данных.
+            keys: Ключи каналов в порядке запроса.
+
+        Returns:
+            Каналы по ключам. Источники добавляются к основаниям расчёта.
+        """
         channels = self.data.load(Scope(device, self.period), keys)
         for channel in channels.values():
             for origins in channel.origins.values():
@@ -180,7 +232,22 @@ class Calculation:
                scope: Scope | None = None, context: str = '', coverage: Coverage | None = None,
                quality: Quality | None = None, keep: bool = True,
                wind: WindGroup | None = None) -> Fact:
-        """Привязать расчёт к области, единице, источникам и контексту сравнения."""
+        """Привязать расчёт к области, единице, источникам и контексту сравнения.
+
+        Args:
+            key: Имя показателя без префикса цели.
+            value: Результат расчёта или None при отсутствии значения.
+            unit: Единица измерения.
+            scope: Объект и полуоткрытый период [start, end) в UTC.
+            context: Контекст для различения результатов одной проверки.
+            coverage: Число ожидаемых, полученных и пригодных измерений.
+            quality: Признак качества. По умолчанию определяется по наличию значения.
+            keep: Сохранять факт и связанные ограничения в рабочей памяти.
+            wind: Контекст сравнения по ветру, если он задан.
+
+        Returns:
+            Факт с идентификатором, областью и источниками.
+        """
         slot = key
         key = f'{self.plan.goal}.{slot}'
         scope = scope or self.scope
@@ -208,6 +275,14 @@ class Calculation:
         """Проверить один период, эпизод или интервал применимыми правилами.
 
         window отбирает правила одного окна, когда у цели есть правила разных окон.
+
+        Args:
+            context: Контекст для различения результатов одной проверки.
+            window: Тип окна для отбора правил. При None используются все правила цели.
+            *facts: Факты одной области. Первый задаёт объект и период проверки.
+
+        Returns:
+            Идентификаторы сработавших правил. Решения сохраняются в памяти.
         """
         rules = self.rules if window is None else tuple(
             rule for rule in self.rules
@@ -220,7 +295,11 @@ class Calculation:
         self.memory.record(self.check, reason, limitation=True)
 
     def windows(self) -> Iterator[tuple[Scope, list[Fact], dict[str, float]]]:
-        """Восстановить факты конкретного окна только на время применения правил."""
+        """Восстановить факты конкретного окна только на время применения правил.
+
+        Yields:
+            Область очередного окна, факты и доступные значения по именам.
+        """
         channels = self.read(self.device, self.channels)
         for index in range((self.period.end - self.period.start) // STEP):
             moment = self.period.start + STEP * index
@@ -245,7 +324,11 @@ class Calculation:
 
 
 def coverage_check(job: Calculation) -> None:
-    """Оценить каждый канал отдельно. Отсутствующий архив не означает пустой датчик."""
+    """Оценить каждый канал отдельно. Отсутствующий архив не означает пустой датчик.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     if not job.channels:
         # У событий нет регулярной сетки. Оцениваем наличие записей отдельно.
         entries = _events(job, job.device)
@@ -288,6 +371,10 @@ def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:
     Для метки t требуется покрытие [t − 10 минут, t + 10 минут).
     Засчитываем каждую метку один раз, даже если события перекрываются.
     В F02 дополнительно требуем точного согласования разбивки Total.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+        energy: Учитывать энергетические показатели при сверке остановок.
 
     Returns:
         Номера меток от начала периода, совпавших с закрытым Stop.
@@ -365,6 +452,15 @@ def _attributed_losses(job: Calculation, device: str, attribution: LossAttributi
 
     Без списка меток используется весь период. Переданные индексы указывают
     на ту же сетку UTC и позволяют пересчитать суммы на общей выборке.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+        device: Идентификатор машины для чтения данных.
+        attribution: Порядок отнесения потерь к признакам из базы знаний.
+        indices: Индексы выбранных меток или None для всего периода.
+
+    Returns:
+        Суммы положительных потерь в кВт·ч по группам.
     """
     names = ('power_kw', 'potential_kw', 'setpoint_kw', 'downtime_kwh', 'curtailment_kwh',
              'performance_kwh')
@@ -394,7 +490,18 @@ def _attributed_losses(job: Calculation, device: str, attribution: LossAttributi
 
 def loss_attribution(job: Calculation, stopped: set[int], positive_kwh: float,
                      coverage: Coverage, quality: Quality) -> None:
-    """Сохранить разбивку F02 и применить правила о долях недовыработки."""
+    """Сохранить разбивку F02 и применить правила о долях недовыработки.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+        stopped: Индексы меток с согласованной остановкой.
+        positive_kwh: Положительная сумма потерь в кВт·ч для расчёта долей.
+        coverage: Покрытие исходного показателя потерь.
+        quality: Качество исходного показателя потерь.
+
+    Raises:
+        ZeroDivisionError: Сумма потерь равна нулю.
+    """
     attribution = LossAttribution(stopped, job.plan.attribution_order,
                                   job.parameters['limit_tolerance'])
     job.data.loss_attributions[job.scope] = attribution
@@ -408,7 +515,11 @@ def loss_attribution(job: Calculation, stopped: set[int], positive_kwh: float,
 
 
 def losses(job: Calculation) -> None:
-    """Применять правила по окнам, суммируя только исходный Total независимо от разбивки."""
+    """Применять правила по окнам, суммируя только исходный Total независимо от разбивки.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     positive_kwh = negative_kwh = 0.0
     largest_residual = None
     components = ('performance_kwh', 'downtime_kwh', 'curtailment_kwh')
@@ -452,6 +563,10 @@ def _lag_episodes(job: Calculation, times: list[datetime]) -> None:
     Остановка в журнале важнее уставки: при остановке уставка тоже падает.
     Без остановки контекст называет признак большинства интервалов.
     Совпадение по времени не доказывает причину провала.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+        times: Метки отклонений мощности в порядке времени.
     """
     power, potential, setpoint = (
         job.data.series[job.scope, TURBINE + key].values
@@ -480,7 +595,11 @@ def _lag_episodes(job: Calculation, times: list[datetime]) -> None:
 
 
 def low_power(job: Calculation) -> None:
-    """Сопоставить мощность, потенциал и уставку на идентичных метках."""
+    """Сопоставить мощность, потенциал и уставку на идентичных метках.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     maximum = moment = None
     intervals = 0
     comparable = 0
@@ -516,7 +635,11 @@ def low_power(job: Calculation) -> None:
 
 
 def monthly_energy(job: Calculation) -> None:
-    """Разбить период по месяцу UTC. КИУМ допустим только за полный календарный месяц."""
+    """Разбить период по месяцу UTC. КИУМ допустим только за полный календарный месяц.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     export = job.read(job.device, job.channels)[TURBINE + 'export_kwh']
     rated_kw = job.data.assets[job.device].get('rated_kw')
     start = job.period.start
@@ -568,6 +691,11 @@ def _longest(job: Calculation, events: list[Event], slot: str) -> None:
     """Сохранить самые долгие закрытые события в границах запроса.
 
     Событие обрезается по периоду. Открытые записи не продлеваются.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+        events: События для сравнения по длительности.
+        slot: Имя выходного показателя цели.
     """
     spans = []
     for event in events:
@@ -583,7 +711,11 @@ def _longest(job: Calculation, events: list[Event], slot: str) -> None:
 
 
 def timeline(job: Calculation) -> None:
-    """Дать хронологическую сводку, не продолжая открытые события."""
+    """Дать хронологическую сводку, не продолжая открытые события.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     entries = _events(job, job.device)
     if not entries:
         return
@@ -602,7 +734,11 @@ def timeline(job: Calculation) -> None:
 
 
 def stops(job: Calculation) -> None:
-    """Объединить закрытые Stop в пределах одной турбины и периода запроса."""
+    """Объединить закрытые Stop в пределах одной турбины и периода запроса.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     entries = _events(job, job.device)
     if not entries:
         return
@@ -624,7 +760,11 @@ def stops(job: Calculation) -> None:
 
 
 def communication_groups(job: Calculation) -> None:
-    """Сравнить восстановления разных машин при точном совпадении начала связи."""
+    """Сравнить восстановления разных машин при точном совпадении начала связи.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     entries = [event for device in job.data.turbines for event in _events(job, device)]
     if not entries:
         return
@@ -651,6 +791,12 @@ def _previous_stops(job: Calculation) -> dict[tuple[str, str, str], int] | None:
 
     Пустой журнал не отличить от незагруженного, поэтому загрузку проверяем
     по каналу мощности. Если период загружен не весь, вернуть None.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+
+    Returns:
+        Число начал по машине, коду и сообщению или None без доступной истории.
     """
     start = job.period.start
     scope = Scope(job.device, Period(start - (job.period.end - start), start))
@@ -667,7 +813,11 @@ def _previous_stops(job: Calculation) -> dict[tuple[str, str, str], int] | None:
 
 
 def repeats(job: Calculation) -> None:
-    """Разделять одинаковые коды с разными сообщениями и считать повторные типы."""
+    """Разделять одинаковые коды с разными сообщениями и считать повторные типы.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     entries = _events(job, job.device)
     if not entries:
         return
@@ -694,7 +844,14 @@ def repeats(job: Calculation) -> None:
 
 
 def _device_ranks(totals: dict[str, float]) -> dict[str, int]:
-    """Упорядочить машины по убыванию; одинаковым значениям дать одинаковое место."""
+    """Упорядочить машины по убыванию; одинаковым значениям дать одинаковое место.
+
+    Args:
+        totals: Итоговые значения по идентификаторам машин.
+
+    Returns:
+        Места машин по идентификаторам.
+    """
     ranks = {}
     previous = None
     rank = 0
@@ -707,7 +864,11 @@ def _device_ranks(totals: dict[str, float]) -> dict[str, int]:
 
 
 def priorities(job: Calculation) -> None:
-    """Сопоставить недовыработку на общих метках и отдельно оценить повторы Stop."""
+    """Сопоставить недовыработку на общих метках и отдельно оценить повторы Stop.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     devices = job.data.turbines
     losses_by_device = {device: job.read(device, job.channels)[TOTAL_LOSS_CHANNEL].values
                         for device in devices}
@@ -761,7 +922,15 @@ def priorities(job: Calculation) -> None:
 
 
 def _samples(job: Calculation, device: str) -> Iterator[Sample]:
-    """Построить ряд в порядке полей Sample, сохраняя пропуски на общей сетке."""
+    """Построить ряд в порядке полей Sample, сохраняя пропуски на общей сетке.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+        device: Идентификатор машины для чтения данных.
+
+    Yields:
+        Измерения машины по десятиминутным меткам.
+    """
     columns = ('power_kw', 'rotor_rpm', 'ambient_c', 'oil_c', 'oil_pressure_bar',
                'metal_particles', 'wind_speed_ms', 'wind_sensor_2_ms', 'wind_direction_deg',
                'potential_kw', 'setpoint_kw', 'export_kwh', 'lost_kwh')
@@ -774,7 +943,11 @@ def _samples(job: Calculation, device: str) -> Iterator[Sample]:
 
 
 def temperature(job: Calculation) -> None:
-    """Найти непрерывные серии нагрева относительно медианы рабочих аналогов."""
+    """Найти непрерывные серии нагрева относительно медианы рабочих аналогов.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     rated_kw = job.data.assets[job.device].get('rated_kw')
     if not rated_kw or rated_kw <= 0:
         job.limit('Нет номинальной мощности для выбора аналогов.')
@@ -811,7 +984,11 @@ def temperature(job: Calculation) -> None:
 
 
 def pressure(job: Calculation) -> None:
-    """Для серий родительской проверки сопоставить давление с предшествующим часом."""
+    """Для серий родительской проверки сопоставить давление с предшествующим часом.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     episodes = job.data.hot_runs.get(job.scope, [])
     if not episodes:
         job.limit('Нет подходящих эпизодов для сопоставления давления.')
@@ -845,7 +1022,11 @@ def _minimum_sample(job: Calculation) -> int:
 
 
 def wind_bins(job: Calculation) -> None:
-    """Сравнить машины одинаковой высоты по общему диапазону скорости второго датчика."""
+    """Сравнить машины одинаковой высоты по общему диапазону скорости второго датчика.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     height = job.data.assets[job.device].get('height_m')
     pairs = defaultdict(list)
     target = list(_samples(job, job.device))
@@ -876,7 +1057,11 @@ def wind_bins(job: Calculation) -> None:
 
 
 def sectors(job: Calculation) -> None:
-    """Сравнить сектор на соседа с поперечным контролем в той же паре и группе ветра."""
+    """Сравнить сектор на соседа с поперечным контролем в той же паре и группе ветра.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     directions = job.read(job.device, job.channels)[TURBINE + 'wind_direction_deg'].values
     width = job.parameters['width_deg']
     minimum = _minimum_sample(job)
@@ -914,7 +1099,11 @@ def sectors(job: Calculation) -> None:
 
 
 def balance(job: Calculation) -> None:
-    """Сопоставить парк и сетевой счётчик только на общих заполненных окнах."""
+    """Сопоставить парк и сетевой счётчик только на общих заполненных окнах.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+    """
     meters = [device for device, props in job.data.assets.items() if props.get('kind') == 'meter']
     if len(meters) != 1 or not job.data.turbines:
         job.limit('Не определён состав парка или сетевой счётчик.')
@@ -1011,7 +1200,14 @@ OPERATIONS = {
 
 def sum_metrics(memory: WorkingMemory, parent: Check, children: tuple[Check, ...],
                 slots: tuple[str, ...]) -> None:
-    """Суммировать выбранные показатели одного периода и объединить покрытие."""
+    """Суммировать выбранные показатели одного периода и объединить покрытие.
+
+    Args:
+        memory: Факты и решения текущего запуска.
+        parent: Родительская проверка.
+        children: Дочерние проверки.
+        slots: Показатели для суммирования по дочерним проверкам.
+    """
     scopes = {child.scope for child in children}
     for slot in slots:
         key = f'{parent.goal}.{slot}'
@@ -1035,7 +1231,14 @@ def sum_metrics(memory: WorkingMemory, parent: Check, children: tuple[Check, ...
 
 
 def validate_operations(bundle: Bundle) -> None:
-    """Проверить исполнимость поставки до приёма запросов и открытия снимка."""
+    """Проверить исполнимость поставки до приёма запросов и открытия снимка.
+
+    Args:
+        bundle: Проверенная поставка базы знаний.
+
+    Raises:
+        ContractError: План цели несовместим с доступными операциями или параметрами.
+    """
     channels = {signal.key for signal in bundle.signals}
     for plan in bundle.execution:
         operation = OPERATIONS.get(plan.operation)

@@ -34,7 +34,14 @@ class Observation:
 
 
 def output(job: Calculation) -> Iterator[Observation]:
-    """Сравнить половины периода на парных метках. Лишнюю центральную метку исключить."""
+    """Сравнить половины периода на парных метках. Лишнюю центральную метку исключить.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+
+    Yields:
+        Наблюдения по версиям с основанием, размером выборки и результатом сравнения.
+    """
     columns = ('export_kwh', 'wind_speed_ms', 'power_kw')
     channels = job.read(job.device, tuple(TURBINE + key for key in columns))
     energy, wind, power = (channels[TURBINE + key].values for key in columns)
@@ -57,6 +64,14 @@ def output(job: Calculation) -> Iterator[Observation]:
         last = fsum(energy[index] for index in after)
 
         def indicator(indices: tuple[int, ...]) -> float:
+            """Вычислить показатель для одной половины периода на парных метках.
+
+            Args:
+                indices: Индексы меток с полными парами измерений.
+
+            Returns:
+                Средняя скорость ветра в м/с или число меток без генерации.
+            """
             if key == 'OUTPUT_WIND':
                 return fsum(values[index] for index in indices) / len(indices)
             return sum(values[index] <= 0 for index in indices)
@@ -76,6 +91,13 @@ def sustained_output(power: list[float | None], wind: list[float | None]) -> Obs
 
     Каждую половину делим на три последовательные части. Нужны хотя бы
     две сопоставимые пары в каждой части. Возвращаем доли снижения мощности.
+
+    Args:
+        power: Мощность в кВт по меткам. None обозначает пропуск.
+        wind: Скорость ветра в м/с по тем же меткам. None обозначает пропуск.
+
+    Returns:
+        Доли снижения по частям периода или наблюдение без оценки при нехватке пар.
     """
     half = len(power) // 2
     groups: list[list[float]] = [[], [], []]
@@ -98,7 +120,14 @@ def sustained_output(power: list[float | None], wind: list[float | None]) -> Obs
 
 
 def priorities(job: Calculation) -> Iterator[Observation]:
-    """Проверить два независимых основания рейтинга парка."""
+    """Проверить два независимых основания рейтинга парка.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+
+    Yields:
+        Наблюдения по версиям с основанием, размером выборки и результатом сравнения.
+    """
     for key, slot, label in [('RANK', 'rank_changes', 'Изменили место'),
                              ('LEADER', 'shared_leaders', 'Общих лидеров')]:
         value = job.outputs[slot][0].value
@@ -128,7 +157,14 @@ def priorities(job: Calculation) -> Iterator[Observation]:
 
 
 def timeline(job: Calculation) -> Iterator[Observation]:
-    """Искать одинаковые соседние пары перед Stop без произвольного порядка равных меток."""
+    """Искать одинаковые соседние пары перед Stop без произвольного порядка равных меток.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+
+    Yields:
+        Наблюдения по версиям с основанием, размером выборки и результатом сравнения.
+    """
     events = [event for event, _ in job.data.journal(job.scope) if event.start >= job.period.start]
     if job.outputs['open_stops']:
         count = job.outputs['open_stops'][0].value
@@ -170,7 +206,14 @@ def timeline(job: Calculation) -> Iterator[Observation]:
 
 
 def stops(job: Calculation) -> Iterator[Observation]:
-    """Сопоставить типы закрытых остановок и генерацию внутри объединённых интервалов."""
+    """Сопоставить типы закрытых остановок и генерацию внутри объединённых интервалов.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+
+    Yields:
+        Наблюдения по версиям с основанием, размером выборки и результатом сравнения.
+    """
     types = job.outputs['type_stops']
     if not types:
         if job.outputs['intervals']:
@@ -232,7 +275,14 @@ def stops(job: Calculation) -> Iterator[Observation]:
 
 
 def communication(job: Calculation) -> Iterator[Observation]:
-    """Сравнить только группы, отобранные LINK.01."""
+    """Сравнить только группы, отобранные LINK.01.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+
+    Yields:
+        Наблюдения по версиям с основанием, размером выборки и результатом сравнения.
+    """
     if not job.outputs['group_count']:
         return
     groups = {fact.scope for fact in job.outputs['group_devices']}
@@ -250,7 +300,14 @@ def communication(job: Calculation) -> Iterator[Observation]:
 
 
 def repeats(job: Calculation) -> Iterator[Observation]:
-    """Различать серию внутри периода и увеличение частоты между периодами."""
+    """Различать серию внутри периода и увеличение частоты между периодами.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+
+    Yields:
+        Наблюдения по версиям с основанием, размером выборки и результатом сравнения.
+    """
     if not job.outputs['repeated_types']:
         return
     count = job.outputs['repeated_types'][0].value
@@ -267,7 +324,14 @@ def repeats(job: Calculation) -> Iterator[Observation]:
 
 
 def temperature(job: Calculation) -> Iterator[Observation]:
-    """Сравнить нагрузку и температуру на входе с полным часом перед каждой серией."""
+    """Сравнить нагрузку и температуру на входе с полным часом перед каждой серией.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+
+    Yields:
+        Наблюдения по версиям с основанием, размером выборки и результатом сравнения.
+    """
     episodes = job.data.hot_runs.get(job.scope, [])
     if not episodes:
         observed = job.outputs['comparable_hours']
@@ -305,7 +369,14 @@ def temperature(job: Calculation) -> Iterator[Observation]:
 
 
 def balance(job: Calculation) -> Iterator[Observation]:
-    """Проверить сдвиг на ±1 метку на одном и том же наборе троек, не менять баланс."""
+    """Проверить сдвиг на ±1 метку на одном и том же наборе троек, не менять баланс.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+
+    Yields:
+        Наблюдения по версиям с основанием, размером выборки и результатом сравнения.
+    """
     if not job.outputs['common']:
         return
     total = (job.period.end - job.period.start) // STEP
@@ -343,7 +414,16 @@ def balance(job: Calculation) -> Iterator[Observation]:
 
 def wind_pair(first: list[float | None], second: list[float | None],
               power: list[float | None]) -> Iterator[Observation]:
-    """Сопоставить два датчика при генерации, прерывая серии при пропусках."""
+    """Сопоставить два датчика при генерации, прерывая серии при пропусках.
+
+    Args:
+        first: Первый ряд скорости ветра в м/с.
+        second: Второй ряд скорости ветра в м/с.
+        power: Мощность в кВт по меткам. None обозначает пропуск.
+
+    Yields:
+        Наблюдения по версиям с основанием, размером выборки и результатом сравнения.
+    """
     previous = None
     maximum = jump = 0.0
     sample = transitions = 0
@@ -381,7 +461,14 @@ def wind_pair(first: list[float | None], second: list[float | None],
 
 
 def coverage(job: Calculation) -> Iterator[Observation]:
-    """Разделить отсутствие источника, изолированные и общие пропуски на одном устройстве."""
+    """Разделить отсутствие источника, изолированные и общие пропуски на одном устройстве.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+
+    Yields:
+        Наблюдения по версиям с основанием, размером выборки и результатом сравнения.
+    """
     if not job.channels:
         return
     channels = job.read(job.device, job.channels)
@@ -416,7 +503,15 @@ CHECKS = {
 
 
 def review_scenario(job: Calculation, hypotheses: tuple[Hypothesis, ...]) -> tuple[Verification, ...]:
-    """Связать результаты проверки с определениями БЗ и сохранёнными основаниями."""
+    """Связать результаты проверки с определениями БЗ и сохранёнными основаниями.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+        hypotheses: Версии, разрешённые для текущей цели.
+
+    Returns:
+        Оценки версий со ссылками на сохранённые решения.
+    """
     definitions = {item.id: item for item in hypotheses}
     observations = list(CHECKS[job.plan.operation](job))
     if job.plan.operation == 'stops' and job.outputs['intervals']:

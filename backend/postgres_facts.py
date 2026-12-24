@@ -49,6 +49,12 @@ _MARKERS = {
 def read_snapshot(engine: Engine) -> Iterator[Connection]:
     """Открыть единый снимок PostgreSQL для всех порций анализа.
 
+    Args:
+        engine: Пул соединений SQLAlchemy.
+
+    Yields:
+        Соединение с единым снимком на время работы контекстного менеджера.
+
     Raises:
         StorageError: БД недоступна или отклонила запрос. ContractError из тела проходит без замены.
     """
@@ -64,7 +70,17 @@ def read_snapshot(engine: Engine) -> Iterator[Connection]:
 
 
 def turbine_query(metrics: Sequence[Metric]) -> Select:
-    """Собрать запрос одной порции без заполнения отсутствующих окон."""
+    """Собрать запрос одной порции без заполнения отсутствующих окон.
+
+    Args:
+        metrics: Запрошенные показатели одной порции.
+
+    Returns:
+        Запрос SQLAlchemy для выбранных показателей.
+
+    Raises:
+        ContractError: Каналы, области или шаги измерений несовместимы.
+    """
     if not metrics:
         raise ContractError('Пустой пакет измерений')
     scope = metrics[0].scope
@@ -105,6 +121,12 @@ def read_assets(connection: Connection) -> tuple[Frame, ...]:
     не создаются. Дата ввода записывается текстом YYYY-MM-DD, парк берётся из БЗ.
     Источник турбины — загруженный Kelmarsh_WT_static.csv с контрольной суммой,
     остальных устройств — применённая миграция справочника.
+
+    Args:
+        connection: Соединение с PostgreSQL в текущем снимке.
+
+    Returns:
+        Паспорта объектов с характеристиками и источниками.
 
     Raises:
         StorageError: для паспортов нет записи об импорте или миграции.
@@ -209,6 +231,15 @@ def _archive_sources(
 
     Поля оборудования и оценок поставщика считаются загруженными только при
     отметке об окончании их импорта для того же архива.
+
+    Args:
+        archives: Сведения о годовых архивах SCADA.
+        finished: Завершённые импорты по источникам.
+        keys: Ключи каналов в порядке запроса.
+        object_id: Идентификатор объекта в каталоге.
+
+    Returns:
+        Источники по каналу и году.
     """
     sources: dict[str, dict[int, Source]] = {}
     for key in keys:
@@ -222,7 +253,18 @@ def _archive_sources(
 
 
 def read_events(connection: Connection, scope: Scope) -> tuple[tuple[Event, Source], ...]:
-    """Выбрать пересечения закрытых событий и начала открытых с исходной строкой."""
+    """Выбрать пересечения закрытых событий и начала открытых с исходной строкой.
+
+    Args:
+        connection: Соединение с PostgreSQL в текущем снимке.
+        scope: Объект и полуоткрытый период [start, end) в UTC.
+
+    Returns:
+        События с источниками, пересекающие период.
+
+    Raises:
+        StorageError: Неизвестна версия источника журнала событий.
+    """
     query = text("""
         SELECT device_id, started_at, ended_at, status, code, message, source_file, source_row
         FROM events
@@ -253,7 +295,16 @@ def read_events(connection: Connection, scope: Scope) -> tuple[tuple[Event, Sour
 
 
 def _instrument_period(connection: Connection, scope: Scope, key: str) -> Period | None:
-    """Ограничить источник прибора фактическими метками в текущем снимке."""
+    """Ограничить источник прибора фактическими метками в текущем снимке.
+
+    Args:
+        connection: Соединение с PostgreSQL в текущем снимке.
+        scope: Объект и полуоткрытый период [start, end) в UTC.
+        key: Ключ измеряемого канала.
+
+    Returns:
+        Границы загруженных измерений прибора или None при отсутствии.
+    """
     group = _channels()[key][0]
     if group not in ('meter', 'pmu'):
         return None
@@ -334,6 +385,13 @@ def read_facts(connection: Connection, metrics: tuple[Metric, ...]) -> tuple[Fac
     turbine_query до обращения к БД. Повтор одного ключа не удваивает факты.
     Для каждого канала возвращается факт на каждое десятиминутное окно.
 
+    Args:
+        connection: Соединение с PostgreSQL в текущем снимке.
+        metrics: Запрошенные показатели одной порции.
+
+    Returns:
+        Факты по каналам и окнам с признаками качества.
+
     Raises:
         ContractError: пакет не соответствует контракту turbine_query.
     """
@@ -360,7 +418,15 @@ def read_facts(connection: Connection, metrics: tuple[Metric, ...]) -> tuple[Fac
 
 
 def series_step(period: Period, limit: int = 360) -> timedelta:
-    """Подобрать шаг графика: кратный десяти минутам и не более limit отрезков."""
+    """Подобрать шаг графика: кратный десяти минутам и не более limit отрезков.
+
+    Args:
+        period: Полуоткрытое окно [start, end) в UTC.
+        limit: Максимальное число точек на графике.
+
+    Returns:
+        Шаг графика, кратный десяти минутам.
+    """
     base = timedelta(seconds=600)
     windows = (period.end - period.start) // base
     return base * max(1, -(-windows // limit))
@@ -378,6 +444,9 @@ def series_points(
         rows: Начало отрезка → (среднее, минимум, максимум, число значений).
         years: Годы с загруженным архивом канала.
         loaded: Интервал загруженных меток прибора, если известен.
+
+    Returns:
+        Точки в порядке времени с качеством и количеством измерений.
     """
     points = []
     start = period.start
@@ -397,7 +466,15 @@ def series_points(
 
 
 def read_fleet_power(connection: Connection, period: Period) -> tuple[FleetPower, ...]:
-    """Получить средние по турбинам за [start, end) UTC, включая машины без измерений."""
+    """Получить средние по турбинам за [start, end) UTC, включая машины без измерений.
+
+    Args:
+        connection: Соединение с PostgreSQL в текущем снимке.
+        period: Полуоткрытое окно [start, end) в UTC.
+
+    Returns:
+        Средняя мощность в кВт и покрытие по машинам.
+    """
     readings = _measurement_table('turbine_measurements')
     device = _PASSPORTS.c.device_id
     power = readings.c.power_kw
@@ -419,6 +496,14 @@ def read_fleet_power(connection: Connection, period: Period) -> tuple[FleetPower
 
 def read_series(connection: Connection, scope: Scope, keys: Sequence[str]) -> tuple[Series, ...]:
     """Прочитать средние, минимумы и максимумы каналов одного устройства по отрезкам.
+
+    Args:
+        connection: Соединение с PostgreSQL в текущем снимке.
+        scope: Объект и полуоткрытый период [start, end) в UTC.
+        keys: Ключи каналов в порядке запроса.
+
+    Returns:
+        Ряды с агрегатами по отрезкам и итогами за период.
 
     Raises:
         ContractError: неизвестный канал.
@@ -461,7 +546,11 @@ def read_series(connection: Connection, scope: Scope, keys: Sequence[str]) -> tu
 
 
 def _connect() -> psycopg.Connection:
-    """Подключиться по настройкам .env, не раскрывая их в тексте ошибки."""
+    """Подключиться по настройкам .env, не раскрывая их в тексте ошибки.
+
+    Raises:
+        StorageError: Отсутствуют параметры подключения к базе.
+    """
     try:
         return connect()
     except (OSError, KeyError) as error:
@@ -483,6 +572,16 @@ def read_journal(engine: Engine, devices: tuple[str, ...], period: Period,
 
     Учитываем пересечения с периодом UTC. Для событий без окончания
     проверяем лишь начало. Поиск буквальный, по всем страницам журнала.
+
+    Args:
+        engine: Пул соединений SQLAlchemy.
+        devices: Идентификаторы устройств для отбора записей.
+        period: Полуоткрытое окно [start, end) в UTC.
+        search: Строка поиска по журналу.
+        page: Номер страницы, начиная с нуля.
+
+    Returns:
+        Страница записей с признаком наличия следующей страницы.
     """
     query = text("""
         SELECT device_id, started_at, ended_at, status, code, message

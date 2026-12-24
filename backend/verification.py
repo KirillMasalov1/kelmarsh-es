@@ -28,7 +28,18 @@ class OperatingPoint:
 
 
 def judge(hypothesis: Hypothesis, signs: dict[str, bool]) -> tuple[str, str]:
-    """Применить первый критерий БЗ, которому соответствуют признаки метки."""
+    """Применить первый критерий БЗ, которому соответствуют признаки метки.
+
+    Args:
+        hypothesis: Описание версии с критериями проверки.
+        signs: Признаки текущего интервала по имени.
+
+    Returns:
+        Статус и пояснение первого подходящего критерия.
+
+    Raises:
+        ContractError: Для набора признаков отсутствует подходящий критерий.
+    """
     for criterion in hypothesis.criteria:
         if all(signs.get(name) == value for name, value in criterion.signs):
             return criterion.status, criterion.reason
@@ -49,7 +60,15 @@ def stop_signs(point: OperatingPoint) -> dict[str, bool]:
 
 
 def limit_signs(point: OperatingPoint, tolerance: float) -> dict[str, bool]:
-    """Сопоставить измеренную мощность с полосой допустимых значений уставки."""
+    """Сопоставить измеренную мощность с полосой допустимых значений уставки.
+
+    Args:
+        point: Показания и состояние турбины за один интервал.
+        tolerance: Относительный допуск к уставке, заданный долей.
+
+    Returns:
+        Признаки ограничения и отклонения мощности от уставки.
+    """
     limit, reference, power = point.setpoint, point.potential, point.power
     missing = limit is None or limit < 0 or reference is None or reference <= 0 or power is None
     return {
@@ -76,7 +95,15 @@ def comparison_inputs(point: OperatingPoint) -> dict[str, bool]:
 
 
 def needs_comparison(hypothesis: Hypothesis, signs: dict[str, bool]) -> bool:
-    """Определить, нужны ли данные аналогов для первого подходящего критерия."""
+    """Определить, нужны ли данные аналогов для первого подходящего критерия.
+
+    Args:
+        hypothesis: Описание версии с критериями проверки.
+        signs: Признаки текущего интервала по имени.
+
+    Returns:
+        True, если для оценки версии нужны аналоги.
+    """
     for criterion in hypothesis.criteria:
         if any(name not in signs for name, _ in criterion.signs):
             return True
@@ -88,7 +115,19 @@ def needs_comparison(hypothesis: Hypothesis, signs: dict[str, bool]) -> bool:
 def compare_power(power_kw: float | None, sensors: tuple[float | None, float | None],
                   peers: dict[str, dict[str, Channel]], index: int,
                   speed_range: tuple[float, float]) -> tuple[dict[str, bool], str]:
-    """Сравнить мощность с медианой аналогов для каждого канала скорости ветра."""
+    """Сравнить мощность с медианой аналогов для каждого канала скорости ветра.
+
+    Args:
+        power_kw: Мощность исследуемой машины в кВт или None при пропуске.
+        sensors: Скорости ветра двух датчиков в м/с. None обозначает пропуск.
+        peers: Каналы соседних турбин по идентификатору машины.
+        index: Индекс общей десятиминутной метки в рядах машин.
+        speed_range: Допустимый диапазон скорости ветра в м/с без верхней границы.
+
+    Returns:
+        Признаки сравнения и пояснение по каждому датчику. При отсутствии аналогов
+            разность не вычисляется.
+    """
     incomplete_pair = False
     deltas = []
     details = []
@@ -132,6 +171,13 @@ def verify(job: Calculation, hypotheses: tuple[Hypothesis, ...]) -> tuple[Verifi
 
     Внутри версии группы непересекающиеся. Между версиями одна метка может
     иметь несколько признаков. Входы читаются порциями из общего Snapshot.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+        hypotheses: Версии, разрешённые для текущей цели.
+
+    Returns:
+        Группы результатов с количеством меток и первым примером.
     """
     windows = job.memory.current.stop_windows
     if not windows or not hypotheses:
@@ -235,8 +281,18 @@ def verify(job: Calculation, hypotheses: tuple[Hypothesis, ...]) -> tuple[Verifi
 
 
 def describe(point: OperatingPoint, tolerance: float, verification: str) -> str:
-    """Показать относящиеся к версии измерения одного интервала, включая пропуски."""
+    """Показать относящиеся к версии измерения одного интервала, включая пропуски.
+
+    Args:
+        point: Показания и состояние турбины за один интервал.
+        tolerance: Относительный допуск к уставке, заданный долей.
+        verification: Метод проверки из каталога гипотез.
+
+    Returns:
+        Описание измерений и пропусков для выбранной версии.
+    """
     def reading(value: float | None, unit: str) -> str:
+        """Показать значение с единицей или отметить пропуск, сохраняя ноль."""
         return 'нет данных' if value is None else f'{value:g} {unit}'
 
     power = f'Фактическая мощность — {reading(point.power, "кВт")}.'
@@ -265,7 +321,16 @@ def describe(point: OperatingPoint, tolerance: float, verification: str) -> str:
 
 def review_rules(job: Calculation, hypotheses: tuple[Hypothesis, ...],
                  previous: int) -> tuple[Verification, ...]:
-    """Использовать решение пилотного правила и число его повторений без нового расчёта."""
+    """Использовать решение пилотного правила и число его повторений без нового расчёта.
+
+    Args:
+        job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
+        hypotheses: Версии, разрешённые для текущей цели.
+        previous: Индекс первого нового решения в рабочей памяти.
+
+    Returns:
+        Оценки версий по сохранённым решениям правил.
+    """
     definitions = {item.verification: item for item in hypotheses}
     results = []
     memory = job.memory

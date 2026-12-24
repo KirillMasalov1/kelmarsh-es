@@ -36,7 +36,17 @@ def number(value: float, digits: int = 0) -> str:
 
 
 def plural(count: int, one: str, few: str, many: str) -> str:
-    """Согласовать существительное с целым числом."""
+    """Согласовать существительное с целым числом.
+
+    Args:
+        count: Число наблюдений.
+        one: Форма для одного предмета.
+        few: Форма для двух, трёх или четырёх предметов.
+        many: Форма для пяти предметов.
+
+    Returns:
+        Число с согласованным существительным.
+    """
     tail = count % 100
     if tail in range(11, 15) or count % 10 in (0, *range(5, 10)):
         word = many
@@ -71,7 +81,15 @@ def moment(value: datetime | str) -> str:
 
 
 def percent(share: float, digits: int = 0) -> str:
-    """Записать долю в процентах, не превращая неполные данные в 100 %."""
+    """Записать долю в процентах, не превращая неполные данные в 100 %.
+
+    Args:
+        share: Доля для перевода в проценты.
+        digits: Число знаков после запятой.
+
+    Returns:
+        Процентная запись с учётом округления.
+    """
     text = number(share * 100, digits)
     if share < 1 and text == '100':
         text = number(int(share * 10000) / 100, 2)
@@ -106,7 +124,16 @@ def _owner(device: str, *, lower: bool = False) -> str:
 
 
 def _format_value(value: AnswerValue, goal: str, templates: Mapping[str, str]) -> Scalar:
-    """Подставить значение, вложенный фрагмент или локализованную величину."""
+    """Подставить значение, вложенный фрагмент или локализованную величину.
+
+    Args:
+        value: Значение для отображения.
+        goal: Идентификатор вопроса.
+        templates: Шаблоны текста с ключами из базы знаний.
+
+    Returns:
+        Значение для подстановки в шаблон.
+    """
     if isinstance(value, AnswerRow):
         return _render_row(value, goal, templates)
     if not isinstance(value, DisplayValue):
@@ -147,7 +174,16 @@ _FORMATTERS = {
 
 
 def _render_row(row: AnswerRow, goal: str, templates: Mapping[str, str]) -> str:
-    """Подставить подготовленные значения в одну строку версии БЗ."""
+    """Подставить подготовленные значения в одну строку версии БЗ.
+
+    Args:
+        row: Строка с ключом шаблона и параметрами.
+        goal: Идентификатор вопроса.
+        templates: Шаблоны текста с ключами из базы знаний.
+
+    Returns:
+        Текст с подставленными параметрами.
+    """
     return templates[f'{goal}.{row.template}'].format(**{
         key: _format_value(value, goal, templates) for key, value in row.values
     })
@@ -156,7 +192,16 @@ def _render_row(row: AnswerRow, goal: str, templates: Mapping[str, str]) -> str:
 def compose_answer(
     outcome: Outcome, rows: tuple[AnswerRow, ...], templates: Mapping[str, str],
 ) -> tuple[str, ...]:
-    """Собрать строки по порядку БЗ и сократить повторяющиеся группы."""
+    """Собрать строки по порядку БЗ и сократить повторяющиеся группы.
+
+    Args:
+        outcome: Результат одного вопроса.
+        rows: Наблюдения одного входа правила.
+        templates: Шаблоны текста с ключами из базы знаний.
+
+    Returns:
+        Готовые строки ответа в порядке показа.
+    """
     if not rows:
         return ()
     goal = outcome.check.goal
@@ -178,5 +223,13 @@ def compose_answer(
 
 
 def compose_verdict(rows: tuple[AnswerRow, ...], templates: Mapping[str, str]) -> tuple[str, ...]:
-    """Подставить готовые основания и счётчики в общие шаблоны вердикта."""
+    """Подставить готовые основания и счётчики в общие шаблоны вердикта.
+
+    Args:
+        rows: Наблюдения одного входа правила.
+        templates: Шаблоны текста с ключами из базы знаний.
+
+    Returns:
+        Строки вердикта без повторов в порядке появления.
+    """
     return tuple(dict.fromkeys(_render_row(row, 'verdict', templates) for row in rows))
