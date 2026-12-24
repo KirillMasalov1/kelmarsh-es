@@ -20,13 +20,27 @@ router = APIRouter(prefix='/v1')
 
 
 def problem_response(problem: Problem) -> JSONResponse:
-    """Вернуть единый формат ошибок, возникших до запуска экспертизы."""
+    """Вернуть единый формат ошибок, возникших до запуска экспертизы.
+
+    Args:
+        problem: Ошибка с кодом и пояснением для клиента.
+
+    Returns:
+        JSON с описанием ошибки и соответствующим статусом HTTP.
+    """
     codes = {'invalid': 422, 'duplicate': 409, 'not_found': 404, 'unavailable': 503}
     return JSONResponse(asdict(problem), status_code=codes[problem.code])
 
 
 def valid_period(period: Period) -> bool:
-    """Проверить границы UTC на десятиминутной сетке и положительную длительность."""
+    """Проверить границы UTC на десятиминутной сетке и положительную длительность.
+
+    Args:
+        period: Полуоткрытое окно [start, end) в UTC.
+
+    Returns:
+        True для непустого периода на десятиминутной сетке UTC.
+    """
     # Сравнение дат идёт после проверки пояса: смесь naive и aware вызвала бы TypeError.
     return all(
         bound.utcoffset() == timedelta(0) and bound.minute % 10 == 0
@@ -36,7 +50,14 @@ def valid_period(period: Period) -> bool:
 
 
 async def request_catalog(http: HttpRequest) -> Catalog | JSONResponse:
-    """Получить каталог процесса или ответ unavailable без внутренних подробностей."""
+    """Получить каталог процесса или ответ unavailable без внутренних подробностей.
+
+    Args:
+        http: HTTP-запрос с доступом к ресурсам приложения.
+
+    Returns:
+        Каталог или ответ об ошибке чтения.
+    """
     try:
         return await http.app.state.catalog.get()
     except (StorageError, ContractError):
@@ -46,7 +67,14 @@ async def request_catalog(http: HttpRequest) -> Catalog | JSONResponse:
 
 @router.get('/objects', response_model=tuple[Asset, ...], responses={503: {'model': Problem}})
 async def objects(http: HttpRequest) -> tuple[Asset, ...] | JSONResponse:
-    """Перечислить парк, устройства и узлы, доступные для выбора."""
+    """Перечислить парк, устройства и узлы, доступные для выбора.
+
+    Args:
+        http: HTTP-запрос с доступом к ресурсам приложения.
+
+    Returns:
+        Список объектов для выбора или ответ об ошибке.
+    """
     catalog = await request_catalog(http)
     return catalog if isinstance(catalog, JSONResponse) else catalog.objects()
 
@@ -57,7 +85,17 @@ async def objects(http: HttpRequest) -> tuple[Asset, ...] | JSONResponse:
 async def goals(
     object_id: str, start: datetime, end: datetime, http: HttpRequest,
 ) -> tuple[Option, ...] | JSONResponse:
-    """Перечислить цели целевого режима, применимые к объекту выбранного периода."""
+    """Перечислить цели целевого режима, применимые к объекту выбранного периода.
+
+    Args:
+        object_id: Идентификатор объекта в каталоге.
+        start: Начало периода UTC включительно.
+        end: Конец периода UTC исключительно.
+        http: HTTP-запрос с доступом к ресурсам приложения.
+
+    Returns:
+        Доступные вопросы или ответ об ошибке.
+    """
     period = Period(start, end)
     if not object_id.strip() or not valid_period(period):
         return problem_response(Problem('invalid', 'Проверьте объект и период UTC'))
@@ -77,7 +115,19 @@ async def journal(
     object_id: str, start: datetime, end: datetime, http: HttpRequest,
     search: str = Query('', max_length=120), page: int = Query(0, ge=0, le=1_000_000),
 ) -> JournalPage | JSONResponse:
-    """Выдать страницу журнала выбранной турбины или всех турбин парка."""
+    """Выдать страницу журнала выбранной турбины или всех турбин парка.
+
+    Args:
+        object_id: Идентификатор объекта в каталоге.
+        start: Начало периода UTC включительно.
+        end: Конец периода UTC исключительно.
+        http: HTTP-запрос с доступом к ресурсам приложения.
+        search: Строка поиска по журналу.
+        page: Номер страницы, начиная с нуля.
+
+    Returns:
+        Страница событий и признак продолжения либо ответ об ошибке.
+    """
     period = Period(start, end)
     if not valid_period(period):
         return problem_response(Problem('invalid', 'Проверьте период UTC'))
@@ -105,7 +155,15 @@ async def journal(
     code: {'model': Problem} for code in (404, 503)
 })
 async def channels(object_id: str, http: HttpRequest) -> tuple[Option, ...] | JSONResponse:
-    """Перечислить каналы измерений объекта. У парка список пуст."""
+    """Перечислить каналы измерений объекта. У парка список пуст.
+
+    Args:
+        object_id: Идентификатор объекта в каталоге.
+        http: HTTP-запрос с доступом к ресурсам приложения.
+
+    Returns:
+        Доступные каналы или ответ об ошибке.
+    """
     catalog = await request_catalog(http)
     if isinstance(catalog, JSONResponse):
         return catalog
@@ -121,7 +179,16 @@ async def channels(object_id: str, http: HttpRequest) -> tuple[Option, ...] | JS
 async def fleet_power(
     http: HttpRequest, start: datetime, end: datetime,
 ) -> tuple[FleetPower, ...] | JSONResponse:
-    """Получить среднюю мощность и покрытие каждой машины за общий период UTC."""
+    """Получить среднюю мощность и покрытие каждой машины за общий период UTC.
+
+    Args:
+        http: HTTP-запрос с доступом к ресурсам приложения.
+        start: Начало периода UTC включительно.
+        end: Конец периода UTC исключительно.
+
+    Returns:
+        Средняя мощность в кВт и покрытие по каждой машине либо ответ об ошибке.
+    """
     period = Period(start, end)
     if not valid_period(period):
         return problem_response(Problem('invalid', 'Проверьте период UTC'))
@@ -138,7 +205,18 @@ async def series(
     object_id: str, start: datetime, end: datetime, http: HttpRequest,
     channel: list[str] = Query(),
 ) -> tuple[Series, ...] | JSONResponse:
-    """Отдать ряды до шести каналов объекта за период для графиков."""
+    """Отдать ряды до шести каналов объекта за период для графиков.
+
+    Args:
+        object_id: Идентификатор объекта в каталоге.
+        start: Начало периода UTC включительно.
+        end: Конец периода UTC исключительно.
+        http: HTTP-запрос с доступом к ресурсам приложения.
+        channel: Список ключей выбранных каналов.
+
+    Returns:
+        Ряды для графиков или ответ об ошибке.
+    """
     period = Period(start, end)
     if not valid_period(period) or not 0 < len(channel) <= 6 or len(set(channel)) != len(channel):
         return problem_response(Problem('invalid', 'Проверьте период UTC и каналы'))
@@ -162,7 +240,15 @@ async def series(
     code: {'model': Problem} for code in (409, 422, 503)
 })
 async def submit(request: Request, http: HttpRequest) -> TaskStatus | JSONResponse:
-    """Проверить UUID, режим и границы десятиминутных окон до постановки."""
+    """Проверить UUID, режим и границы десятиминутных окон до постановки.
+
+    Args:
+        request: Параметры запуска экспертизы.
+        http: HTTP-запрос с доступом к ресурсам приложения.
+
+    Returns:
+        Статус принятой задачи или ответ об ошибке.
+    """
     try:
         if str(UUID(request.run_id)) != request.run_id:
             raise ValueError
@@ -183,6 +269,14 @@ async def submit(request: Request, http: HttpRequest) -> TaskStatus | JSONRespon
     404: {'model': Problem}, 422: {'model': Problem},
 })
 async def retrieve(run_id: UUID, http: HttpRequest) -> TaskStatus | JSONResponse:
-    """Получить текущее состояние без повторной постановки задачи."""
+    """Получить текущее состояние без повторной постановки задачи.
+
+    Args:
+        run_id: Уникальный идентификатор запуска.
+        http: HTTP-запрос с доступом к ресурсам приложения.
+
+    Returns:
+        Текущий статус с результатом при завершении либо ответ об ошибке.
+    """
     status = http.app.state.queue.statuses.get(str(run_id))
     return status or problem_response(Problem('not_found', 'Задача отсутствует или истекла'))

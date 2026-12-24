@@ -14,7 +14,7 @@ from backend.domain import (
     ContractError, Fact, Metric, Period, Quality, Scope, Source, StorageError,
 )
 from backend.postgres_facts import (
-    _channels, read_facts, read_snapshot, turbine_query, window_facts, worker_database,
+    _channel_metadata, read_facts, read_snapshot, turbine_query, window_facts, worker_database,
 )
 
 START = datetime(2022, 1, 1, tzinfo=UTC)
@@ -129,7 +129,7 @@ class FactTests(unittest.TestCase):
 
     def test_units(self) -> None:
         """Единицы и карты импорта берутся из исходных заголовков."""
-        channels = _channels()
+        channels = _channel_metadata()
         self.assertEqual(channels[POWER_KEY], ('turbine', 'kW'))
         self.assertEqual(channels[LOST_KEY], ('turbine', 'kWh'))
         self.assertEqual(channels['turbine_measurements.potential_kw'], ('turbine_potential', 'kW'))

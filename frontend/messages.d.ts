@@ -179,6 +179,8 @@ export interface Verification {
   readonly unit: "interval" | "episode" | "comparison" | "period";
   readonly role: "diagnostic" | "observation" | "quality";
   readonly highlighted: boolean;
+  readonly rank: number | null;
+  readonly rank_reason: string;
 }
 
 export interface Request {

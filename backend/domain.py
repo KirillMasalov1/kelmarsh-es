@@ -228,6 +228,8 @@ class Verification:
     unit: Literal['interval', 'episode', 'comparison', 'period'] = 'interval'
     role: Literal['diagnostic', 'observation', 'quality'] = 'diagnostic'
     highlighted: bool = False
+    rank: int | None = None
+    rank_reason: str = ''
 
 
 @dataclass(frozen=True, slots=True)

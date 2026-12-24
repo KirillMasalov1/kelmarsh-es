@@ -364,15 +364,19 @@ function verificationPanel(verifications, name, heading) {
     const device = item.example.object_id;
     if (!devices.has(device)) devices.set(device, new Map());
     const groups = devices.get(device);
-    if (!groups.has(item.hypothesis)) groups.set(item.hypothesis, []);
-    groups.get(item.hypothesis).push(item);
+    const key = item.unit + '/' + item.hypothesis;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
   }
   function review(items) {
     const first = items[0];
     const totals = new Map();
     for (const item of items) totals.set(item.status, (totals.get(item.status) || 0) + item.count);
     const order = Object.keys(REVIEW_STATUS).filter(status => totals.has(status));
-    const summary = el('span', { class: 'review-title' }, el('strong', {}, first.statement),
+    const summary = el('span', { class: 'review-title' },
+      first.rank != null && el('span', { class: 'review-rank' }, first.rank + ' место '),
+      el('strong', {}, first.statement),
+      first.rank_reason && el('span', { class: 'review-reason' }, first.rank_reason),
       el('span', { class: 'review-counts' }, ...order.map(status =>
         el('span', { class: 'review-count', 'data-status': status },
           REVIEW_STATUS[status] + (first.unit === 'period' ? '' : ' · ' + number(totals.get(status)))))));
@@ -388,13 +392,28 @@ function verificationPanel(verifications, name, heading) {
     ]);
   }
   return el('section', { class: 'verification' }, el('h4', {}, heading),
+    verifications.some(item => item.rank != null) && el('p', { class: 'meaning' },
+      'Выше версии с большей долей поддержки за период. При равной доле учитываем ',
+      'долю прямых подтверждений, полноту проверки и число оценённых наблюдений. ',
+      'Равные версии делят место. Место не означает вероятность неисправности.'),
     el('p', { class: 'meaning' }, verifications[0].unit === 'interval'
       ? 'Числа показывают количество десятиминутных интервалов. Один интервал проверяем по разным версиям. Складывать их между версиями нельзя.'
       : 'Проверено по версиям · ' + [...new Set(verifications.map(item =>
         ({ period: 'объекты за период', comparison: 'пары машин по диапазонам ветра',
            episode: 'эпизоды нагрева' })[item.unit]))].join(', ')),
     ...Array.from(devices, ([device, groups]) => {
-      const render = () => Array.from(groups.values(), review);
+      const render = () => {
+        const rows = [...groups.values()];
+        const byUnit = new Map();
+        for (const items of rows) {
+          const unit = items[0].unit;
+          if (!byUnit.has(unit)) byUnit.set(unit, []);
+          byUnit.get(unit).push(items);
+        }
+        return [...byUnit.values()].flatMap(list => list
+          .sort(([a], [b]) => (a.rank ?? Infinity) - (b.rank ?? Infinity))
+          .map(review));
+      };
       return devices.size === 1 ? el('div', {}, ...render()) : lazy(name(device), 'device-reviews', render);
     }));
 }

@@ -13,7 +13,7 @@ from .evaluator import RuleEvaluator
 ROUTING = Source('Kelmarsh ES', '1', 'knowledge/goals/execution.yaml')
 
 
-class Status(StrEnum):
+class CheckStatus(StrEnum):
     """Состояние одного вопроса, отличное от исхода отдельного правила."""
 
     PENDING = 'pending'
@@ -27,7 +27,7 @@ class Status(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class Task:
+class CheckTask:
     """Ключ повторного использования, включая проекцию исходных каналов."""
 
     check: Check
@@ -35,7 +35,7 @@ class Task:
 
 
 @dataclass(slots=True)
-class Result:
+class CheckResult:
     """Накопленные результаты и запросы уточнений одной проверки."""
 
     available: set[str] = field(default_factory=set)
@@ -64,11 +64,11 @@ class WorkingMemory:
     def __init__(self, catalog: Catalog) -> None:
         """Создать пустые индексы для одной экспертизы."""
         self.catalog = catalog
-        self.review_rules = {item.verification for item in catalog.bundle.hypotheses
+        self.review_rule_decisions = {item.verification for item in catalog.bundle.hypotheses
                              if item.verification and '.' in item.verification}
-        self.states: dict[Task, Status] = {}
-        self.results: dict[Task, Result] = {}
-        self.current = Result()
+        self.states: dict[CheckTask, CheckStatus] = {}
+        self.results: dict[CheckTask, CheckResult] = {}
+        self.current = CheckResult()
 
         self.evaluator = RuleEvaluator()
         self.facts: dict[str, Fact] = {}
@@ -80,7 +80,11 @@ class WorkingMemory:
         self.example_outcomes: dict[str, tuple[str, str, str, str]] = {}
 
     def retain(self, *facts: Fact) -> None:
-        """Добавить выходы операции. Пропуск нельзя засчитать как доступный результат."""
+        """Добавить выходы операции. Пропуск нельзя засчитать как доступный результат.
+
+        Args:
+            *facts: Факты, на которых основано решение.
+        """
         for fact in facts:
             self.facts[fact.id] = fact
             if fact.wind is not None and not fact.wind.eligible:
@@ -97,6 +101,15 @@ class WorkingMemory:
 
         children связывает родительский вопрос с подцелями. При limitation
         причина также попадает в список ограничений итогового отчёта.
+
+        Args:
+            check: Цель проверки с объектом и периодом.
+            reason: Пояснение к решению или ограничению.
+            facts: Факты, на которых основано решение.
+            children: Связанные проверки, на которые ссылается решение.
+            limitation: Отметить результат как ограничение.
+            rule: Описание правила с идентификатором и версией.
+            outcome: Результат применения правила для записи решения.
         """
         rule = rule or Rule(check.goal + '.route', '1', check.goal, (), (), ROUTING)
         decision_id = f'route:{len(self.decisions)}'
@@ -115,6 +128,12 @@ class WorkingMemory:
 
         Каждое следующее правило получает факты, выведенные предыдущими.
         Противоположные свидетельства сохраняются для объяснения конфликта.
+
+        Args:
+            check: Цель проверки с объектом и периодом.
+            rules: Правила в порядке зависимостей.
+            facts: Факты, на которых основано решение.
+            context: Контекст для различения результатов одной проверки.
 
         Returns:
             Идентификаторы сработавших правил для зависимых вычислений.
@@ -161,7 +180,7 @@ class WorkingMemory:
                     pending_producers.append(decision)
                 continue
             if not (evaluation.facts or evaluation.findings or evaluation.testimony
-                    or decision.outcome == 'conflict' or rule.id in self.review_rules):
+                    or decision.outcome == 'conflict' or rule.id in self.review_rule_decisions):
                 continue
 
             self.decisions.extend(pending_producers)
@@ -198,6 +217,12 @@ class WorkingMemory:
 
         Для повторяющихся исходов дополнить причину числом окон.
         Время примера относится к первому сохранённому интервалу.
+
+        Args:
+            completed: Проверки в порядке завершения.
+
+        Returns:
+            Снимок памяти с основаниями и итогами проверок.
         """
         decisions = []
         for decision in self.decisions:

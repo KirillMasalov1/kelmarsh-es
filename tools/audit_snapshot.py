@@ -4,7 +4,7 @@ import gc
 import tracemalloc
 from datetime import UTC, datetime
 
-from backend.calculations import Snapshot
+from backend.calculations import AnalysisSnapshot
 from backend.catalog import build_catalog
 from backend.domain import Fact, Metric, Period, Scope, Source
 from backend.features import STEP
@@ -35,11 +35,11 @@ def main() -> None:
     for channel_count in (1, 7):
         for days in (1, 31, 365):
             gc.collect()
-            snapshot = Snapshot(catalog, read, None, STEPS_PER_DAY)
+            snapshot = AnalysisSnapshot(catalog, read, None, STEPS_PER_DAY)
             scope = Scope('1', Period(START, START + STEPS_PER_DAY * days * STEP))
             tracemalloc.start()
             try:
-                snapshot.load(scope, keys[:channel_count])
+                snapshot.load_channels(scope, keys[:channel_count])
                 current, peak = tracemalloc.get_traced_memory()
             finally:
                 tracemalloc.stop()

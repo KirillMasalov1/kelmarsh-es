@@ -49,6 +49,12 @@ _MARKERS = {
 def read_snapshot(engine: Engine) -> Iterator[Connection]:
     """Открыть единый снимок PostgreSQL для всех порций анализа.
 
+    Args:
+        engine: Пул соединений SQLAlchemy.
+
+    Yields:
+        Соединение с единым снимком на время работы контекстного менеджера.
+
     Raises:
         StorageError: БД недоступна или отклонила запрос. ContractError из тела проходит без замены.
     """
@@ -64,7 +70,17 @@ def read_snapshot(engine: Engine) -> Iterator[Connection]:
 
 
 def turbine_query(metrics: Sequence[Metric]) -> Select:
-    """Собрать запрос одной порции без заполнения отсутствующих окон."""
+    """Собрать запрос одной порции без заполнения отсутствующих окон.
+
+    Args:
+        metrics: Запрошенные показатели одной порции.
+
+    Returns:
+        Запрос SQLAlchemy для выбранных показателей.
+
+    Raises:
+        ContractError: Каналы, области или шаги измерений несовместимы.
+    """
     if not metrics:
         raise ContractError('Пустой пакет измерений')
     scope = metrics[0].scope
@@ -77,13 +93,13 @@ def turbine_query(metrics: Sequence[Metric]) -> Select:
     if start >= end:
         raise ContractError('Период должен иметь положительную длительность')
     table_name = metrics[0].key.partition('.')[0]
-    if metrics[0].key not in _channels():
+    if metrics[0].key not in _channel_metadata():
         raise ContractError('Неизвестный канал')
     measurements = _measurement_table(table_name)
     for metric in metrics:
         if metric.scope != scope or metric.step_seconds != 600:
             raise ContractError('Пакет требует общей области и шага 600 секунд')
-        if metric.key not in _channels() or not metric.key.startswith(table_name + '.'):
+        if metric.key not in _channel_metadata() or not metric.key.startswith(table_name + '.'):
             raise ContractError(f'Несовместимое измерение {metric.key}')
     keys = dict.fromkeys(metric.key for metric in metrics)
     columns = measurements.c
@@ -105,6 +121,12 @@ def read_assets(connection: Connection) -> tuple[Frame, ...]:
     не создаются. Дата ввода записывается текстом YYYY-MM-DD, парк берётся из БЗ.
     Источник турбины — загруженный Kelmarsh_WT_static.csv с контрольной суммой,
     остальных устройств — применённая миграция справочника.
+
+    Args:
+        connection: Соединение с PostgreSQL в текущем снимке.
+
+    Returns:
+        Паспорта объектов с характеристиками и источниками.
 
     Raises:
         StorageError: для паспортов нет записи об импорте или миграции.
@@ -141,7 +163,7 @@ def read_assets(connection: Connection) -> tuple[Frame, ...]:
 
 
 @cache
-def _channels() -> dict[str, tuple[str, str | None]]:
+def _channel_metadata() -> dict[str, tuple[str, str | None]]:
     """Связать каналы турбин, счётчика и PMU с картами импорта и единицами CSV."""
     channels = {}
     for group in ('turbine', 'turbine_equipment', 'turbine_potential', 'meter', 'pmu'):
@@ -157,12 +179,12 @@ def _measurement_table(table_name: str) -> TableClause:
     return table(
         table_name, column('device_id', String),
         column('measured_at', DateTime(timezone=True)),
-        *(column(key.split('.')[1], Float) for key in _channels()
+        *(column(key.split('.')[1], Float) for key in _channel_metadata()
           if key.startswith(table_name + '.')),
     )
 
 
-def _scada_archives(connection: Connection) -> dict[str, tuple[int, str]]:
+def _read_scada_archives(connection: Connection) -> dict[str, tuple[int, str]]:
     """Прочитать загруженные годовые архивы SCADA: файл → (год, контрольная сумма)."""
     cache = connection.get_execution_options().get('archive_cache', {})
     if 'scada' in cache:
@@ -186,10 +208,10 @@ def _scada_archives(connection: Connection) -> dict[str, tuple[int, str]]:
 
 def imported_years(connection: Connection) -> tuple[int, ...]:
     """Вернуть годы загруженных архивов SCADA в хронологическом порядке."""
-    return tuple(sorted({year for year, _ in _scada_archives(connection).values()}))
+    return tuple(sorted({year for year, _ in _read_scada_archives(connection).values()}))
 
 
-def _finished_imports(connection: Connection) -> dict[str, set[str]]:
+def _read_completed_imports(connection: Connection) -> dict[str, set[str]]:
     """Прочитать архивы с отметкой об окончании импорта для групп полей."""
     cache = connection.get_execution_options().get('archive_cache', {})
     if 'finished' in cache:
@@ -201,7 +223,7 @@ def _finished_imports(connection: Connection) -> dict[str, set[str]]:
     return cache['finished']
 
 
-def _archive_sources(
+def _map_channel_sources(
     archives: Mapping[str, tuple[int, str]], finished: Mapping[str, set[str]],
     keys: Sequence[str], object_id: str,
 ) -> dict[str, dict[int, Source]]:
@@ -209,10 +231,19 @@ def _archive_sources(
 
     Поля оборудования и оценок поставщика считаются загруженными только при
     отметке об окончании их импорта для того же архива.
+
+    Args:
+        archives: Сведения о годовых архивах SCADA.
+        finished: Завершённые импорты по источникам.
+        keys: Ключи каналов в порядке запроса.
+        object_id: Идентификатор объекта в каталоге.
+
+    Returns:
+        Источники по каналу и году.
     """
     sources: dict[str, dict[int, Source]] = {}
     for key in keys:
-        group = _channels()[key][0]
+        group = _channel_metadata()[key][0]
         sources[key] = {
             year: Source(file_name, checksum, f'{key}#{object_id}')
             for file_name, (year, checksum) in archives.items()
@@ -222,7 +253,18 @@ def _archive_sources(
 
 
 def read_events(connection: Connection, scope: Scope) -> tuple[tuple[Event, Source], ...]:
-    """Выбрать пересечения закрытых событий и начала открытых с исходной строкой."""
+    """Выбрать пересечения закрытых событий и начала открытых с исходной строкой.
+
+    Args:
+        connection: Соединение с PostgreSQL в текущем снимке.
+        scope: Объект и полуоткрытый период [start, end) в UTC.
+
+    Returns:
+        События с источниками, пересекающие период.
+
+    Raises:
+        StorageError: Неизвестна версия источника журнала событий.
+    """
     query = text("""
         SELECT device_id, started_at, ended_at, status, code, message, source_file, source_row
         FROM events
@@ -231,7 +273,7 @@ def read_events(connection: Connection, scope: Scope) -> tuple[tuple[Event, Sour
         ORDER BY started_at, source_file, source_row
     """)
     archives = {year: Source(name, checksum, 'imports')
-                for name, (year, checksum) in _scada_archives(connection).items()}
+                for name, (year, checksum) in _read_scada_archives(connection).items()}
     rows = connection.execute(query, {
         'device': scope.object_id, 'start': scope.period.start, 'end': scope.period.end,
     })
@@ -252,9 +294,18 @@ def read_events(connection: Connection, scope: Scope) -> tuple[tuple[Event, Sour
     return tuple(events)
 
 
-def _instrument_period(connection: Connection, scope: Scope, key: str) -> Period | None:
-    """Ограничить источник прибора фактическими метками в текущем снимке."""
-    group = _channels()[key][0]
+def _loaded_instrument_period(connection: Connection, scope: Scope, key: str) -> Period | None:
+    """Ограничить источник прибора фактическими метками в текущем снимке.
+
+    Args:
+        connection: Соединение с PostgreSQL в текущем снимке.
+        scope: Объект и полуоткрытый период [start, end) в UTC.
+        key: Ключ измеряемого канала.
+
+    Returns:
+        Границы загруженных измерений прибора или None при отсутствии.
+    """
+    group = _channel_metadata()[key][0]
     if group not in ('meter', 'pmu'):
         return None
 
@@ -303,7 +354,7 @@ def window_facts(
     full, empty = Coverage(1, 1, 1), Coverage(1, 0, 0)
     facts = []
     for offset, key in enumerate(keys, start=2):
-        unit = _channels()[key][1]
+        unit = _channel_metadata()[key][1]
         for index, window in enumerate(windows):
             moment = window.period.start
             origin = sources[key].get(moment.year)
@@ -334,6 +385,13 @@ def read_facts(connection: Connection, metrics: tuple[Metric, ...]) -> tuple[Fac
     turbine_query до обращения к БД. Повтор одного ключа не удваивает факты.
     Для каждого канала возвращается факт на каждое десятиминутное окно.
 
+    Args:
+        connection: Соединение с PostgreSQL в текущем снимке.
+        metrics: Запрошенные показатели одной порции.
+
+    Returns:
+        Факты по каналам и окнам с признаками качества.
+
     Raises:
         ContractError: пакет не соответствует контракту turbine_query.
     """
@@ -341,13 +399,13 @@ def read_facts(connection: Connection, metrics: tuple[Metric, ...]) -> tuple[Fac
     keys = tuple(dict.fromkeys(metric.key for metric in metrics))
     scope = metrics[0].scope
     rows = connection.execute(query).all()
-    sources = _archive_sources(
-        _scada_archives(connection), _finished_imports(connection), keys, scope.object_id,
+    sources = _map_channel_sources(
+        _read_scada_archives(connection), _read_completed_imports(connection), keys, scope.object_id,
     )
     instruments = connection.get_execution_options().get('archive_cache', {}).get('instruments', {})
-    loaded = _instrument_period(connection, scope, keys[0])
+    loaded = _loaded_instrument_period(connection, scope, keys[0])
     for key in keys:
-        group, _ = _channels()[key]
+        group, _ = _channel_metadata()[key]
         if group in ('meter', 'pmu'):
             sources[key] = {}
             if loaded and group in instruments:
@@ -360,7 +418,15 @@ def read_facts(connection: Connection, metrics: tuple[Metric, ...]) -> tuple[Fac
 
 
 def series_step(period: Period, limit: int = 360) -> timedelta:
-    """Подобрать шаг графика: кратный десяти минутам и не более limit отрезков."""
+    """Подобрать шаг графика: кратный десяти минутам и не более limit отрезков.
+
+    Args:
+        period: Полуоткрытое окно [start, end) в UTC.
+        limit: Максимальное число точек на графике.
+
+    Returns:
+        Шаг графика, кратный десяти минутам.
+    """
     base = timedelta(seconds=600)
     windows = (period.end - period.start) // base
     return base * max(1, -(-windows // limit))
@@ -378,6 +444,9 @@ def series_points(
         rows: Начало отрезка → (среднее, минимум, максимум, число значений).
         years: Годы с загруженным архивом канала.
         loaded: Интервал загруженных меток прибора, если известен.
+
+    Returns:
+        Точки в порядке времени с качеством и количеством измерений.
     """
     points = []
     start = period.start
@@ -397,7 +466,15 @@ def series_points(
 
 
 def read_fleet_power(connection: Connection, period: Period) -> tuple[FleetPower, ...]:
-    """Получить средние по турбинам за [start, end) UTC, включая машины без измерений."""
+    """Получить средние по турбинам за [start, end) UTC, включая машины без измерений.
+
+    Args:
+        connection: Соединение с PostgreSQL в текущем снимке.
+        period: Полуоткрытое окно [start, end) в UTC.
+
+    Returns:
+        Средняя мощность в кВт и покрытие по машинам.
+    """
     readings = _measurement_table('turbine_measurements')
     device = _PASSPORTS.c.device_id
     power = readings.c.power_kw
@@ -420,19 +497,27 @@ def read_fleet_power(connection: Connection, period: Period) -> tuple[FleetPower
 def read_series(connection: Connection, scope: Scope, keys: Sequence[str]) -> tuple[Series, ...]:
     """Прочитать средние, минимумы и максимумы каналов одного устройства по отрезкам.
 
+    Args:
+        connection: Соединение с PostgreSQL в текущем снимке.
+        scope: Объект и полуоткрытый период [start, end) в UTC.
+        keys: Ключи каналов в порядке запроса.
+
+    Returns:
+        Ряды с агрегатами по отрезкам и итогами за период.
+
     Raises:
         ContractError: неизвестный канал.
     """
-    if any(key not in _channels() for key in keys):
+    if any(key not in _channel_metadata() for key in keys):
         raise ContractError('Неизвестный канал')
     step = series_step(scope.period)
-    sources = _archive_sources(
-        _scada_archives(connection), _finished_imports(connection), keys, scope.object_id,
+    sources = _map_channel_sources(
+        _read_scada_archives(connection), _read_completed_imports(connection), keys, scope.object_id,
     )
     instruments = connection.get_execution_options().get('archive_cache', {}).get('instruments', {})
     result = []
     for key in keys:
-        group, unit = _channels()[key]
+        group, unit = _channel_metadata()[key]
         table_name, _, name = key.partition('.')
         measurements = _measurement_table(table_name)
         value = measurements.c[name]
@@ -450,7 +535,7 @@ def read_series(connection: Connection, scope: Scope, keys: Sequence[str]) -> tu
         # ROLLUP возвращает итог по исходным измерениям с пустой меткой.
         summary = SeriesSummary(*rows.pop(None))
         years = set(sources[key])
-        loaded = _instrument_period(connection, scope, key)
+        loaded = _loaded_instrument_period(connection, scope, key)
         if group in ('meter', 'pmu'):
             years = set(range(loaded.start.year, loaded.end.year + 1)) if loaded and group in instruments else set()
         result.append(Series(
@@ -460,8 +545,12 @@ def read_series(connection: Connection, scope: Scope, keys: Sequence[str]) -> tu
     return tuple(result)
 
 
-def _connect() -> psycopg.Connection:
-    """Подключиться по настройкам .env, не раскрывая их в тексте ошибки."""
+def _connect_postgres() -> psycopg.Connection:
+    """Подключиться по настройкам .env, не раскрывая их в тексте ошибки.
+
+    Raises:
+        StorageError: Отсутствуют параметры подключения к базе.
+    """
     try:
         return connect()
     except (OSError, KeyError) as error:
@@ -474,7 +563,7 @@ def worker_database() -> Engine:
     Подключение открывается при первом запросе. Недоступная БД даёт
     StorageError в read_snapshot, а проверка перед выдачей заменяет оборванные соединения.
     """
-    return create_engine('postgresql+psycopg://', creator=_connect, pool_pre_ping=True)
+    return create_engine('postgresql+psycopg://', creator=_connect_postgres, pool_pre_ping=True)
 
 
 def read_journal(engine: Engine, devices: tuple[str, ...], period: Period,
@@ -483,6 +572,16 @@ def read_journal(engine: Engine, devices: tuple[str, ...], period: Period,
 
     Учитываем пересечения с периодом UTC. Для событий без окончания
     проверяем лишь начало. Поиск буквальный, по всем страницам журнала.
+
+    Args:
+        engine: Пул соединений SQLAlchemy.
+        devices: Идентификаторы устройств для отбора записей.
+        period: Полуоткрытое окно [start, end) в UTC.
+        search: Строка поиска по журналу.
+        page: Номер страницы, начиная с нуля.
+
+    Returns:
+        Страница записей с признаком наличия следующей страницы.
     """
     query = text("""
         SELECT device_id, started_at, ended_at, status, code, message

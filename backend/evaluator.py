@@ -20,8 +20,16 @@ COMPARE = {
 }
 
 
-def _resolve(rows: list[Fact], quality_only: bool) -> tuple[str, Scalar | None]:
-    """Различить пропуск, несовместимые свидетельства и известное значение."""
+def _resolve_input_value(rows: list[Fact], quality_only: bool) -> tuple[str, Scalar | None]:
+    """Различить пропуск, несовместимые свидетельства и известное значение.
+
+    Args:
+        rows: Факты одного входа для разрешения пропусков и противоречий.
+        quality_only: Использовать признак качества вместо числового значения.
+
+    Returns:
+        Статус входа и значение, если его удалось определить.
+    """
     if not rows:
         return 'insufficient', None
     values = {row.quality if quality_only else (row.quality, row.value) for row in rows}
@@ -34,16 +42,25 @@ def _resolve(rows: list[Fact], quality_only: bool) -> tuple[str, Scalar | None]:
     return 'matched', rows[0].value
 
 
-def _test(
+def _evaluate_condition(
     node: Condition, inputs: dict[str, list[Fact]], params: dict[str, Scalar],
 ) -> tuple[str, set[str]]:
-    """Вернуть исход и только те входы, которые обосновывают решение."""
-    op = node.operator
-    if op in ('all', 'any'):
-        decisive = 'unmatched' if op == 'all' else 'matched'
+    """Вернуть исход и только те входы, которые обосновывают решение.
+
+    Args:
+        node: Узел условия правила.
+        inputs: Значения входов правила по имени.
+        params: Параметры сравнения из базы знаний.
+
+    Returns:
+        Результат условия и имена использованных входов.
+    """
+    operator = node.operator
+    if operator in ('all', 'any'):
+        decisive = 'unmatched' if operator == 'all' else 'matched'
         states, names = set(), set()
         for child in node.children:
-            state, used = _test(child, inputs, params)
+            state, used = _evaluate_condition(child, inputs, params)
             if state == decisive:
                 return state, used
             states.add(state)
@@ -51,12 +68,12 @@ def _test(
         for state in ('conflict', 'insufficient'):
             if state in states:
                 return state, names
-        return ('matched' if op == 'all' else 'unmatched'), names
-    if op == 'not':
-        state, used = _test(node.children[0], inputs, params)
+        return ('matched' if operator == 'all' else 'unmatched'), names
+    if operator == 'not':
+        state, used = _evaluate_condition(node.children[0], inputs, params)
         return {'matched': 'unmatched', 'unmatched': 'matched'}.get(state, state), used
-    if op == 'quality':
-        state, value = _resolve(inputs[node.name], True)
+    if operator == 'quality':
+        state, value = _resolve_input_value(inputs[node.name], True)
         if state == 'matched' and value != node.children[0].name:
             state = 'unmatched'
         return state, {node.name}
@@ -64,13 +81,13 @@ def _test(
     resolved = []
     for operand in node.children:
         if operand.operator == 'fact':
-            resolved.append(_resolve(inputs[operand.name], False))
+            resolved.append(_resolve_input_value(inputs[operand.name], False))
         else:
             resolved.append(('matched', params[operand.name]))
     for outcome in ('conflict', 'insufficient'):
         if any(state == outcome for state, _ in resolved):
             return outcome, names
-    matches = COMPARE[op](resolved[0][1], resolved[1][1])
+    matches = COMPARE[operator](resolved[0][1], resolved[1][1])
     return ('matched' if matches else 'unmatched'), names
 
 
@@ -83,6 +100,17 @@ def evaluate_production(
     Учитываются факты только запрошенного объекта и периода. Внутри
     экспертизы идентификатор задаёт исполнитель. При отдельном вызове
     для аудита создаётся UUID.
+
+    Args:
+        production: Исполняемое описание правила.
+        check: Цель проверки с объектом и периодом.
+        facts: Входные факты одной области проверки.
+        object_class: Класс исследуемого объекта.
+        ancestors: Классы предков для проверки применимости правила.
+        decision_id: Идентификатор решения. При отсутствии создаётся UUID.
+
+    Returns:
+        Решение, выходные факты и выводы правила.
 
     Raises:
         ContractError: Не подходят класс, период, тип данных или единицы.
@@ -115,7 +143,7 @@ def evaluate_production(
                 raise ContractError(f'Неверный тип или единица {fact.key}')
         inputs[slot.key] = rows
     parameters = {parameter.key: parameter.value for parameter in rule.parameters}
-    outcome, used = _test(program.condition, inputs, parameters)
+    outcome, used = _evaluate_condition(program.condition, inputs, parameters)
     evidence = tuple(dict.fromkeys(
         fact.id for name in sorted(used) for fact in inputs[name]
     ))
@@ -156,7 +184,21 @@ class RuleEvaluator:
     def evaluate(
         self, check: Check, rule: Rule, memory: Memory, catalog: Catalog,
     ) -> Evaluation:
-        """Получить класс объекта и его предков из каталога, затем применить продукцию."""
+        """Получить класс объекта и его предков из каталога, затем применить продукцию.
+
+        Args:
+            check: Цель проверки с объектом и периодом.
+            rule: Описание правила с идентификатором и версией.
+            memory: Факты и решения текущего запуска.
+            catalog: Проверенный каталог оборудования и знаний.
+
+        Returns:
+            Результат проверки с основаниями и выходными фактами.
+
+        Raises:
+            ContractError: Версия правила не совпадает с каталогом или входы
+                несовместимы с правилом.
+        """
         production = catalog.production(rule)
         if production.rule != rule:
             raise ContractError('Версия правила не совпадает с каталогом')

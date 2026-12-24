@@ -39,7 +39,15 @@ def _residual(source: float | None, estimate: float | None) -> float | None:
 
 
 def calculate_losses(row: LossInputs) -> LossFacts:
-    """Сопоставить исходные оценки с гипотезой F02, сохраняя знак и пропуски."""
+    """Сопоставить исходные оценки с гипотезой F02, сохраняя знак и пропуски.
+
+    Args:
+        row: Оценки мощности в кВт и энергии в кВт·ч за десять минут. Пропуски задаются
+            None.
+
+    Returns:
+        Оценки мощности в кВт, энергии и потерь в кВт·ч, остатки и версия формулы.
+    """
     models = (row.learned_pc_kw, row.primary_reference_kw, row.secondary_reference_kw)
     candidate = next((value for value in models if value is not None), None)
     theoretical = None if row.potential_kw is None else row.potential_kw / 6

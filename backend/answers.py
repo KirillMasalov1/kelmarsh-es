@@ -36,7 +36,17 @@ def number(value: float, digits: int = 0) -> str:
 
 
 def plural(count: int, one: str, few: str, many: str) -> str:
-    """Согласовать существительное с целым числом."""
+    """Согласовать существительное с целым числом.
+
+    Args:
+        count: Число наблюдений.
+        one: Форма для одного предмета.
+        few: Форма для двух, трёх или четырёх предметов.
+        many: Форма для пяти предметов.
+
+    Returns:
+        Число с согласованным существительным.
+    """
     tail = count % 100
     if tail in range(11, 15) or count % 10 in (0, *range(5, 10)):
         word = many
@@ -71,7 +81,15 @@ def moment(value: datetime | str) -> str:
 
 
 def percent(share: float, digits: int = 0) -> str:
-    """Записать долю в процентах, не превращая неполные данные в 100 %."""
+    """Записать долю в процентах, не превращая неполные данные в 100 %.
+
+    Args:
+        share: Доля для перевода в проценты.
+        digits: Число знаков после запятой.
+
+    Returns:
+        Процентная запись с учётом округления.
+    """
     text = number(share * 100, digits)
     if share < 1 and text == '100':
         text = number(int(share * 10000) / 100, 2)
@@ -79,17 +97,17 @@ def percent(share: float, digits: int = 0) -> str:
     return text + '\u00a0%'
 
 
-def turbine(device: str) -> str:
+def format_turbine_name(device: str) -> str:
     """Назвать машину по идентификатору каталога."""
     return f'турбина {device}' if device.isdigit() else device
 
 
-def title(text: str) -> str:
+def capitalize_first_letter(text: str) -> str:
     """Начать строку с заглавной буквы, не меняя остальные."""
     return text[:1].upper() + text[1:]
 
 
-def _compared(delta: float) -> str:
+def _format_power_difference(delta: float) -> str:
     """Назвать разницу мощностей словом вместо знака."""
     if delta == 0:
         return 'мощность совпадает'
@@ -97,16 +115,25 @@ def _compared(delta: float) -> str:
 
 
 
-def _owner(device: str, *, lower: bool = False) -> str:
+def _format_owner_prefix(device: str, *, lower: bool = False) -> str:
     """Подписать строку именем машины для отчёта по парку."""
     if not device:
         return ''
-    name = turbine(device)
-    return (name.lower() if lower else title(name)) + ': '
+    name = format_turbine_name(device)
+    return (name.lower() if lower else capitalize_first_letter(name)) + ': '
 
 
 def _format_value(value: AnswerValue, goal: str, templates: Mapping[str, str]) -> Scalar:
-    """Подставить значение, вложенный фрагмент или локализованную величину."""
+    """Подставить значение, вложенный фрагмент или локализованную величину.
+
+    Args:
+        value: Значение для отображения.
+        goal: Идентификатор вопроса.
+        templates: Шаблоны текста с ключами из базы знаний.
+
+    Returns:
+        Значение для подстановки в шаблон.
+    """
     if isinstance(value, AnswerRow):
         return _render_row(value, goal, templates)
     if not isinstance(value, DisplayValue):
@@ -129,25 +156,34 @@ def _format_value(value: AnswerValue, goal: str, templates: Mapping[str, str]) -
             return STATUSES.get(status, status)
         case 'loss_group':
             group, = arguments
-            return title(LOSS_GROUPS[group])
+            return capitalize_first_letter(LOSS_GROUPS[group])
         case 'verification_unit':
             unit, = arguments
             return VERIFICATION_UNITS[unit]
         case 'owner_lower':
-            return _owner(*arguments, lower=True)
+            return _format_owner_prefix(*arguments, lower=True)
         case _:
             return _FORMATTERS[value.style](*arguments)
 
 
 _FORMATTERS = {
     'number': number, 'energy': energy, 'duration': duration, 'percent': percent,
-    'plural': plural, 'moment': moment, 'turbine': turbine, 'title': title,
-    'owner': _owner, 'compared': _compared,
+    'plural': plural, 'moment': moment, 'turbine': format_turbine_name, 'title': capitalize_first_letter,
+    'owner': _format_owner_prefix, 'compared': _format_power_difference,
 }
 
 
 def _render_row(row: AnswerRow, goal: str, templates: Mapping[str, str]) -> str:
-    """Подставить подготовленные значения в одну строку версии БЗ."""
+    """Подставить подготовленные значения в одну строку версии БЗ.
+
+    Args:
+        row: Строка с ключом шаблона и параметрами.
+        goal: Идентификатор вопроса.
+        templates: Шаблоны текста с ключами из базы знаний.
+
+    Returns:
+        Текст с подставленными параметрами.
+    """
     return templates[f'{goal}.{row.template}'].format(**{
         key: _format_value(value, goal, templates) for key, value in row.values
     })
@@ -156,7 +192,16 @@ def _render_row(row: AnswerRow, goal: str, templates: Mapping[str, str]) -> str:
 def compose_answer(
     outcome: Outcome, rows: tuple[AnswerRow, ...], templates: Mapping[str, str],
 ) -> tuple[str, ...]:
-    """Собрать строки по порядку БЗ и сократить повторяющиеся группы."""
+    """Собрать строки по порядку БЗ и сократить повторяющиеся группы.
+
+    Args:
+        outcome: Результат одного вопроса.
+        rows: Наблюдения одного входа правила.
+        templates: Шаблоны текста с ключами из базы знаний.
+
+    Returns:
+        Готовые строки ответа в порядке показа.
+    """
     if not rows:
         return ()
     goal = outcome.check.goal
@@ -178,5 +223,13 @@ def compose_answer(
 
 
 def compose_verdict(rows: tuple[AnswerRow, ...], templates: Mapping[str, str]) -> tuple[str, ...]:
-    """Подставить готовые основания и счётчики в общие шаблоны вердикта."""
+    """Подставить готовые основания и счётчики в общие шаблоны вердикта.
+
+    Args:
+        rows: Наблюдения одного входа правила.
+        templates: Шаблоны текста с ключами из базы знаний.
+
+    Returns:
+        Строки вердикта без повторов в порядке появления.
+    """
     return tuple(dict.fromkeys(_render_row(row, 'verdict', templates) for row in rows))
