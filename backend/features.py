@@ -111,12 +111,12 @@ def stop_counts(events: Iterable[Event], days: int) -> dict[tuple[str, str, str]
         starts = {event.start for event in group}
         bounds = Period(min(starts), max(event.end for event in group))
         spans = merge_stops(group, bounds)
-        first = peak = 0
+        window_start_index = peak_count = 0
         for index, span in enumerate(spans):
-            while span.start - spans[first].start >= window:
-                first += 1
-            peak = max(peak, index - first + 1)
-        counts[key] = len(starts), peak
+            while span.start - spans[window_start_index].start >= window:
+                window_start_index += 1
+            peak_count = max(peak_count, index - window_start_index + 1)
+        counts[key] = len(starts), peak_count
     return counts
 
 
@@ -250,8 +250,8 @@ def bearing(origin: tuple[float, float], target: tuple[float, float]) -> float:
     Returns:
         Азимут в градусах по часовой стрелке от севера.
     """
-    lat, lon = origin
-    north, east = target[0] - lat, (target[1] - lon) * cos(radians(lat))
+    latitude_deg, longitude_deg = origin
+    north, east = target[0] - latitude_deg, (target[1] - longitude_deg) * cos(radians(latitude_deg))
     return degrees(atan2(east, north)) % 360
 
 

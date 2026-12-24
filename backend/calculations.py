@@ -18,12 +18,12 @@ from .features import (
     pressure_delta, recovery_times, series, stop_counts,
 )
 from .losses import LossInputs, calculate_losses
-from .memory import Task, WorkingMemory
+from .memory import CheckTask, WorkingMemory
 
 FactReader = Callable[[tuple[Metric, ...]], tuple[Fact, ...]]
 EventReader = Callable[[Scope], tuple[tuple[Event, Source], ...]]
-TURBINE = 'turbine_measurements.'
-TOTAL_LOSS_CHANNEL = TURBINE + 'lost_kwh'
+TURBINE_CHANNEL_PREFIX = 'turbine_measurements.'
+TOTAL_LOSS_CHANNEL = TURBINE_CHANNEL_PREFIX + 'lost_kwh'
 # Сколько самых долгих событий хранить в отчёте для показа. На выводы правил не влияет.
 LONGEST_EVENTS = 5
 QUALITY_VALUES = tuple(Quality)
@@ -34,7 +34,7 @@ MISSING = QUALITY_CODES[Quality.MISSING]
 NOT_LOADED = QUALITY_CODES[Quality.NOT_LOADED]
 
 
-class Channel:
+class ChannelSeries:
     """Значения по сетке UTC. Для вывода сохраняем источники по годам и спорные строки."""
 
     def __init__(self, count: int) -> None:
@@ -50,7 +50,7 @@ class Channel:
         usable = self.quality_codes.count(VALID)
         return Coverage(len(self.values), usable + self.quality_codes.count(SUSPECT), usable)
 
-    def qualities(self) -> Iterator[Quality]:
+    def iter_qualities(self) -> Iterator[Quality]:
         """Пройти состояния канала в порядке меток без копии массива.
 
         Yields:
@@ -68,7 +68,7 @@ class LossAttribution:
     limit_tolerance: float
 
 
-class Snapshot:
+class AnalysisSnapshot:
     """Переиспользовать измерения, паспорта и журнал только внутри одной экспертизы."""
 
     def __init__(self, catalog: Catalog, read: FactReader, events: EventReader | None,
@@ -84,7 +84,7 @@ class Snapshot:
         self.read = read
         self.events = events
         self.chunk_steps = chunk_steps
-        self.series: dict[tuple[Scope, str], Channel] = {}
+        self.series: dict[tuple[Scope, str], ChannelSeries] = {}
         self.journals: dict[Scope, tuple[tuple[Event, Source], ...]] = {}
         self.assets = {
             frame.id: {prop.key: prop.value for prop in frame.properties}
@@ -98,7 +98,7 @@ class Snapshot:
         self.repeats: dict[Scope, int] = {}
         self.loss_attributions: dict[Scope, LossAttribution] = {}
 
-    def journal(self, scope: Scope) -> tuple[tuple[Event, Source], ...]:
+    def read_journal(self, scope: Scope) -> tuple[tuple[Event, Source], ...]:
         """Один запрос событий для всех проверок машины и периода.
 
         Args:
@@ -130,7 +130,7 @@ class Snapshot:
             return bool(self.wind_pairs.get(scope))
         raise ContractError(f'Неизвестная выборка {selection}')
 
-    def load(self, scope: Scope, keys: tuple[str, ...]) -> dict[str, Channel]:
+    def load_channels(self, scope: Scope, keys: tuple[str, ...]) -> dict[str, ChannelSeries]:
         """Читать отсутствующие каналы порциями, сохраняя компактные значения по меткам.
 
         Args:
@@ -143,7 +143,7 @@ class Snapshot:
         missing = tuple(key for key in keys if (scope, key) not in self.series)
         count = (scope.period.end - scope.period.start) // STEP
         for key in missing:
-            self.series[scope, key] = Channel(count)
+            self.series[scope, key] = ChannelSeries(count)
 
         if missing:
             for offset in range(0, count, self.chunk_steps):
@@ -172,10 +172,10 @@ class Snapshot:
         return {key: self.series[scope, key] for key in keys}
 
 
-class Calculation:
+class GoalCalculation:
     """Контекст операции. Хранит область, правила и версии входов для её результатов."""
 
-    def __init__(self, task: Task, plan: Execution, data: Snapshot, memory: WorkingMemory) -> None:
+    def __init__(self, task: CheckTask, plan: Execution, data: AnalysisSnapshot, memory: WorkingMemory) -> None:
         """Связать проверку с планом БЗ, версиями расчётов и памятью запуска.
 
         Args:
@@ -205,14 +205,14 @@ class Calculation:
 
     def execute(self) -> None:
         """Выполнить выбранный расчёт и зафиксировать безусловное ограничение цели."""
-        OPERATIONS[self.plan.operation].calculate(self)
+        CALCULATION_SPECS[self.plan.operation].calculate(self)
         if 'always' in self.limitations:
             # Оговорка о причинности не уменьшает покрытие измерений.
             limited = self.memory.current.limited
-            self.limit(self.limitations['always'])
+            self.record_limitation(self.limitations['always'])
             self.memory.current.limited = limited
 
-    def read(self, device: str, keys: tuple[str, ...]) -> dict[str, Channel]:
+    def read_channels(self, device: str, keys: tuple[str, ...]) -> dict[str, ChannelSeries]:
         """Получить ряды за период проверки и запомнить фактические источники.
 
         Args:
@@ -222,13 +222,13 @@ class Calculation:
         Returns:
             Каналы по ключам. Источники добавляются к основаниям расчёта.
         """
-        channels = self.data.load(Scope(device, self.period), keys)
+        channels = self.data.load_channels(Scope(device, self.period), keys)
         for channel in channels.values():
             for origins in channel.origins.values():
                 self.sources.update(dict.fromkeys(origins))
         return channels
 
-    def metric(self, key: str, value: Scalar | None, unit: str, *,
+    def make_metric(self, key: str, value: Scalar | None, unit: str, *,
                scope: Scope | None = None, context: str = '', coverage: Coverage | None = None,
                quality: Quality | None = None, keep: bool = True,
                wind: WindGroup | None = None) -> Fact:
@@ -271,7 +271,7 @@ class Calculation:
                 self.memory.contexts[fact.id] = context
         return fact
 
-    def apply(self, *facts: Fact, context: str = '', window: str | None = None) -> set[str]:
+    def apply_rules(self, *facts: Fact, context: str = '', window: str | None = None) -> set[str]:
         """Проверить один период, эпизод или интервал применимыми правилами.
 
         window отбирает правила одного окна, когда у цели есть правила разных окон.
@@ -290,17 +290,17 @@ class Calculation:
         )
         return self.memory.evaluate(Check(self.check.goal, facts[0].scope), rules, facts, context)
 
-    def limit(self, reason: str) -> None:
+    def record_limitation(self, reason: str) -> None:
         """Указать, почему ответ неполон, сохранив независимые результаты."""
         self.memory.record(self.check, reason, limitation=True)
 
-    def windows(self) -> Iterator[tuple[Scope, list[Fact], dict[str, float]]]:
+    def iter_measurement_windows(self) -> Iterator[tuple[Scope, list[Fact], dict[str, float]]]:
         """Восстановить факты конкретного окна только на время применения правил.
 
         Yields:
             Область очередного окна, факты и доступные значения по именам.
         """
-        channels = self.read(self.device, self.channels)
+        channels = self.read_channels(self.device, self.channels)
         for index in range((self.period.end - self.period.start) // STEP):
             moment = self.period.start + STEP * index
             scope = Scope(self.device, Period(moment, moment + STEP))
@@ -323,7 +323,7 @@ class Calculation:
             yield scope, facts, values
 
 
-def coverage_check(job: Calculation) -> None:
+def check_channel_coverage(job: GoalCalculation) -> None:
     """Оценить каждый канал отдельно. Отсутствующий архив не означает пустой датчик.
 
     Args:
@@ -331,13 +331,13 @@ def coverage_check(job: Calculation) -> None:
     """
     if not job.channels:
         # У событий нет регулярной сетки. Оцениваем наличие записей отдельно.
-        entries = _events(job, job.device)
+        entries = _read_device_events(job, job.device)
         if entries:
-            job.metric('journal_records', len(entries), 'count')
+            job.make_metric('journal_records', len(entries), 'count')
         return
 
     found = 0
-    for key, channel in job.read(job.device, job.channels).items():
+    for key, channel in job.read_channels(job.device, job.channels).items():
         job.sources = dict.fromkeys(source for group in channel.origins.values() for source in group)
         coverage = channel.coverage()
         found += coverage.present
@@ -345,12 +345,12 @@ def coverage_check(job: Calculation) -> None:
         for code in channel.quality_codes:
             current_gap = 0 if code == VALID else current_gap + 1
             longest_gap = max(longest_gap, current_gap)
-        job.metric('longest_gap', longest_gap * 600, 's', context=key)
-        present = job.metric('present', coverage.present, 'count', context=key, coverage=coverage)
-        expected = job.metric('expected', coverage.expected, 'count', context=key, coverage=coverage)
+        job.make_metric('longest_gap', longest_gap * 600, 's', context=key)
+        present = job.make_metric('present', coverage.present, 'count', context=key, coverage=coverage)
+        expected = job.make_metric('expected', coverage.expected, 'count', context=key, coverage=coverage)
 
         if NOT_LOADED not in channel.quality_codes:
-            job.apply(present, expected, context=key)
+            job.apply_rules(present, expected, context=key)
         if coverage.expected == coverage.usable:
             continue
 
@@ -365,7 +365,7 @@ def coverage_check(job: Calculation) -> None:
     job.memory.current.empty = not found
 
 
-def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:
+def match_stop_intervals(job: GoalCalculation, *, energy: bool) -> set[int]:
     """Сверить отклонения с закрытыми Stop по обеим трактовкам метки SCADA.
 
     Для метки t требуется покрытие [t − 10 минут, t + 10 минут).
@@ -380,10 +380,10 @@ def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:
         Номера меток от начала периода, совпавших с закрытым Stop.
     """
     series = job.data.series
-    power = series[job.scope, TURBINE + 'power_kw'].values
-    potential = series[job.scope, TURBINE + 'potential_kw'].values
+    power = series[job.scope, TURBINE_CHANNEL_PREFIX + 'power_kw'].values
+    potential = series[job.scope, TURBINE_CHANNEL_PREFIX + 'potential_kw'].values
     total = series[job.scope, TOTAL_LOSS_CHANNEL].values if energy else ()
-    rows = job.data.journal(job.scope)
+    rows = job.data.read_journal(job.scope)
     matched = set()
     bounds = Period(job.period.start - STEP, job.period.end)
     spans = merge_stops((event for event, _ in rows if event.device == job.device), bounds)
@@ -409,9 +409,9 @@ def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:
         if actual is None or actual > 0 or reference is None or reference <= 0:
             continue
         if energy and (
-            series[job.scope, TURBINE + 'downtime_kwh'].values[index] != total[index]
-            or series[job.scope, TURBINE + 'performance_kwh'].values[index] != 0
-            or series[job.scope, TURBINE + 'curtailment_kwh'].values[index] != 0
+            series[job.scope, TURBINE_CHANNEL_PREFIX + 'downtime_kwh'].values[index] != total[index]
+            or series[job.scope, TURBINE_CHANNEL_PREFIX + 'performance_kwh'].values[index] != 0
+            or series[job.scope, TURBINE_CHANNEL_PREFIX + 'curtailment_kwh'].values[index] != 0
         ):
             continue
         if window == 'closed':
@@ -427,8 +427,8 @@ def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:
         if event.status == 'Stop' and event.end is not None:
             archives.setdefault(source.locator.partition('#')[0], source)
     job.sources.update(dict.fromkeys(archives.values()))
-    observed = job.metric('deviations', deviations, 'count')
-    aligned = job.metric('stop_intervals', matches, 'count')
+    observed = job.make_metric('deviations', deviations, 'count')
+    aligned = job.make_metric('stop_intervals', matches, 'count')
     reason = (
         f'В {matches} из {deviations} интервалов с отклонением зарегистрирован закрытый '
         'Stop при неположительной мощности и положительном ориентире. '
@@ -446,7 +446,7 @@ def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:
     return matched
 
 
-def _attributed_losses(job: Calculation, device: str, attribution: LossAttribution,
+def _sum_losses_by_cause(job: GoalCalculation, device: str, attribution: LossAttribution,
                        indices: Iterable[int] | None = None) -> dict[str, float]:
     """Суммировать положительный Total по первому признаку в порядке из БЗ.
 
@@ -464,9 +464,9 @@ def _attributed_losses(job: Calculation, device: str, attribution: LossAttributi
     """
     names = ('power_kw', 'potential_kw', 'setpoint_kw', 'downtime_kwh', 'curtailment_kwh',
              'performance_kwh')
-    channels = job.read(device, (TOTAL_LOSS_CHANNEL, *(TURBINE + name for name in names)))
+    channels = job.read_channels(device, (TOTAL_LOSS_CHANNEL, *(TURBINE_CHANNEL_PREFIX + name for name in names)))
     power, potential, setpoint, downtime, curtailment, performance = (
-        channels[TURBINE + name].values for name in names)
+        channels[TURBINE_CHANNEL_PREFIX + name].values for name in names)
     order = attribution.order
     groups = dict.fromkeys((*order, 'unexplained'), 0.0)
     totals = channels[TOTAL_LOSS_CHANNEL].values
@@ -488,7 +488,7 @@ def _attributed_losses(job: Calculation, device: str, attribution: LossAttributi
     return groups
 
 
-def loss_attribution(job: Calculation, stopped: set[int], positive_kwh: float,
+def record_loss_breakdown(job: GoalCalculation, stopped: set[int], positive_kwh: float,
                      coverage: Coverage, quality: Quality) -> None:
     """Сохранить разбивку F02 и применить правила о долях недовыработки.
 
@@ -505,16 +505,16 @@ def loss_attribution(job: Calculation, stopped: set[int], positive_kwh: float,
     attribution = LossAttribution(stopped, job.plan.attribution_order,
                                   job.parameters['limit_tolerance'])
     job.data.loss_attributions[job.scope] = attribution
-    groups = _attributed_losses(job, job.device, attribution)
+    groups = _sum_losses_by_cause(job, job.device, attribution)
 
     for name, value in groups.items():
-        job.metric(f'{name}_kwh', value, 'kWh', coverage=coverage, quality=quality)
-    shares = [job.metric(f'{name}_share', value / positive_kwh, '1', coverage=coverage,
+        job.make_metric(f'{name}_kwh', value, 'kWh', coverage=coverage, quality=quality)
+    shares = [job.make_metric(f'{name}_share', value / positive_kwh, '1', coverage=coverage,
                          quality=quality) for name, value in groups.items()]
-    job.apply(*shares, window='period')
+    job.apply_rules(*shares, window='period')
 
 
-def losses(job: Calculation) -> None:
+def calculate_energy_losses(job: GoalCalculation) -> None:
     """Применять правила по окнам, суммируя только исходный Total независимо от разбивки.
 
     Args:
@@ -523,7 +523,7 @@ def losses(job: Calculation) -> None:
     positive_kwh = negative_kwh = 0.0
     largest_residual = None
     components = ('performance_kwh', 'downtime_kwh', 'curtailment_kwh')
-    for scope, facts, values in job.windows():
+    for scope, facts, values in job.iter_measurement_windows():
         inputs = LossInputs(*(values.get(key) for key in LossInputs._fields))
         calculated = calculate_losses(inputs)
         if calculated.loss_residual_kwh is not None:
@@ -534,11 +534,11 @@ def losses(job: Calculation) -> None:
 
         if inputs.lost_kwh is not None and all(name in values for name in components):
             residual = abs(inputs.lost_kwh - fsum(values[key] for key in components))
-            facts.append(job.metric('absolute_residual_kwh', residual, 'kWh',
+            facts.append(job.make_metric('absolute_residual_kwh', residual, 'kWh',
                                     scope=scope, keep=False))
-        job.apply(*facts, window='interval')
+        job.apply_rules(*facts, window='interval')
 
-    job.metric('largest_signed_residual_kwh', largest_residual, 'kWh')
+    job.make_metric('largest_signed_residual_kwh', largest_residual, 'kWh')
     channel = job.data.series[job.scope, TOTAL_LOSS_CHANNEL]
     coverage = channel.coverage()
     quality = Quality.VALID if coverage.usable == coverage.expected else Quality.PARTIAL
@@ -546,18 +546,18 @@ def losses(job: Calculation) -> None:
         quality = Quality.MISSING if MISSING in channel.quality_codes else Quality.NOT_LOADED
     for name, value in [('positive', positive_kwh), ('negative', negative_kwh),
                         ('balance', positive_kwh + negative_kwh)]:
-        job.metric(f'{name}_kwh', value if coverage.usable else None, 'kWh',
+        job.make_metric(f'{name}_kwh', value if coverage.usable else None, 'kWh',
                    coverage=coverage, quality=quality)
     job.memory.current.limited |= coverage.usable != coverage.expected
     if coverage.usable == coverage.expected and positive_kwh == 0:
         job.memory.current.no_deviation = True
     else:
-        stopped = stop_alignment(job, energy=True)
+        stopped = match_stop_intervals(job, energy=True)
         if positive_kwh > 0:
-            loss_attribution(job, stopped, positive_kwh, coverage, quality)
+            record_loss_breakdown(job, stopped, positive_kwh, coverage, quality)
 
 
-def _lag_episodes(job: Calculation, times: list[datetime]) -> None:
+def _record_power_deficit_episodes(job: GoalCalculation, times: list[datetime]) -> None:
     """Сохранить непрерывные провалы мощности с наибольшей потерей энергии.
 
     Остановка в журнале важнее уставки: при остановке уставка тоже падает.
@@ -569,10 +569,10 @@ def _lag_episodes(job: Calculation, times: list[datetime]) -> None:
         times: Метки отклонений мощности в порядке времени.
     """
     power, potential, setpoint = (
-        job.data.series[job.scope, TURBINE + key].values
+        job.data.series[job.scope, TURBINE_CHANNEL_PREFIX + key].values
         for key in ('power_kw', 'potential_kw', 'setpoint_kw'))
     tolerance = 1 + job.parameters['limit_tolerance']
-    stops = merge_stops((event for event, _ in job.data.journal(job.scope)), job.period)
+    stops = merge_stops((event for event, _ in job.data.read_journal(job.scope)), job.period)
     episodes = []
     for episode in series(times):
         signs = Counter()
@@ -590,11 +590,11 @@ def _lag_episodes(job: Calculation, times: list[datetime]) -> None:
         episodes.append((energy_kwh, episode, sign))
     episodes.sort(key=lambda item: (-item[0], item[1][0]))
     for energy_kwh, episode, sign in episodes[:LONGEST_EVENTS]:
-        job.metric('episode_kwh', energy_kwh, 'kWh', context=sign,
+        job.make_metric('episode_kwh', energy_kwh, 'kWh', context=sign,
                    scope=Scope(job.device, Period(episode[0], episode[-1] + STEP)))
 
 
-def low_power(job: Calculation) -> None:
+def calculate_power_deficit(job: GoalCalculation) -> None:
     """Сопоставить мощность, потенциал и уставку на идентичных метках.
 
     Args:
@@ -605,8 +605,8 @@ def low_power(job: Calculation) -> None:
     comparable = 0
     rated_kw = job.data.assets[job.device].get('rated_kw') or 0
     lagging = []
-    for scope, facts, values in job.windows():
-        job.apply(*facts)
+    for scope, facts, values in job.iter_measurement_windows():
+        job.apply_rules(*facts)
         if 'power_kw' in values and 'potential_kw' in values:
             comparable += 1
             deficit = max(0.0, values['potential_kw'] - values['power_kw'])
@@ -622,25 +622,25 @@ def low_power(job: Calculation) -> None:
     if maximum == 0 and complete:
         job.memory.current.no_deviation = True
     else:
-        stop_alignment(job, energy=False)
-        _lag_episodes(job, lagging)
+        match_stop_intervals(job, energy=False)
+        _record_power_deficit_episodes(job, lagging)
     if maximum is not None and rated_kw:
-        job.metric('lag_seconds', len(lagging) * STEP.total_seconds(), 's')
+        job.make_metric('lag_seconds', len(lagging) * STEP.total_seconds(), 's')
     quality = Quality.VALID if complete else Quality.PARTIAL
-    job.metric('deficit_kw', maximum, 'kW', coverage=Coverage(expected, comparable, comparable),
+    job.make_metric('deficit_kw', maximum, 'kW', coverage=Coverage(expected, comparable, comparable),
                quality=quality if comparable else Quality.MISSING)
     if maximum:
-        job.metric('deficit_at', moment.isoformat(), 'UTC')
-    job.metric('intervals', intervals if maximum is not None else None, 'count')
+        job.make_metric('deficit_at', moment.isoformat(), 'UTC')
+    job.make_metric('intervals', intervals if maximum is not None else None, 'count')
 
 
-def monthly_energy(job: Calculation) -> None:
+def calculate_monthly_energy(job: GoalCalculation) -> None:
     """Разбить период по месяцу UTC. КИУМ допустим только за полный календарный месяц.
 
     Args:
         job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
     """
-    export = job.read(job.device, job.channels)[TURBINE + 'export_kwh']
+    export = job.read_channels(job.device, job.channels)[TURBINE_CHANNEL_PREFIX + 'export_kwh']
     rated_kw = job.data.assets[job.device].get('rated_kw')
     start = job.period.start
 
@@ -659,35 +659,35 @@ def monthly_energy(job: Calculation) -> None:
                 and len(values) == expected and rated_kw and rated_kw > 0):
             factor = energy_kwh / (rated_kw * expected / 6)
 
-        job.metric('observed_mwh', energy_kwh / 1000 if values else None, 'MWh',
+        job.make_metric('observed_mwh', energy_kwh / 1000 if values else None, 'MWh',
                    scope=scope, coverage=coverage,
                    quality=Quality.PARTIAL if 0 < len(values) < expected else None)
-        job.metric('capacity_factor', factor, '1', scope=scope, coverage=coverage)
-        job.apply(job.metric('present', len(values), 'count', scope=scope),
-                  job.metric('expected', expected, 'count', scope=scope))
+        job.make_metric('capacity_factor', factor, '1', scope=scope, coverage=coverage)
+        job.apply_rules(job.make_metric('present', len(values), 'count', scope=scope),
+                  job.make_metric('expected', expected, 'count', scope=scope))
         start = end
 
 
-def _events(job: Calculation, device: str) -> list[Event]:
+def _read_device_events(job: GoalCalculation, device: str) -> list[Event]:
     """Сохранить версии файлов и пример исходной строки каждого журнала."""
-    rows = job.data.journal(Scope(device, job.period))
+    rows = job.data.read_journal(Scope(device, job.period))
     references = {}
     for _, source in rows:
         references.setdefault(source.locator.split('#')[0], source)
     job.sources.update(dict.fromkeys(references.values()))
     if not rows:
-        job.limit(f'{job.check.goal}. {device} — нет записей, покрытие журнала неизвестно.')
+        job.record_limitation(f'{job.check.goal}. {device} — нет записей, покрытие журнала неизвестно.')
     return [event for event, _ in rows]
 
 
-def _event_type(job: Calculation, code: str | None, message: str | None) -> str:
+def _format_event_type(job: GoalCalculation, code: str | None, message: str | None) -> str:
     """Назвать тип события: перевод из БЗ, затем код и исходное сообщение."""
     original = ' '.join(part for part in (code, message) if part)
     title = job.data.messages.get(message)
     return ' · '.join(part for part in (title, original) if part) or 'без кода'
 
 
-def _longest(job: Calculation, events: list[Event], slot: str) -> None:
+def _record_longest_event(job: GoalCalculation, events: list[Event], slot: str) -> None:
     """Сохранить самые долгие закрытые события в границах запроса.
 
     Событие обрезается по периоду. Открытые записи не продлеваются.
@@ -703,69 +703,69 @@ def _longest(job: Calculation, events: list[Event], slot: str) -> None:
             continue
         start, end = max(event.start, job.period.start), min(event.end, job.period.end)
         if start < end:
-            spans.append((end - start, start, end, _event_type(job, event.code, event.message)))
+            spans.append((end - start, start, end, _format_event_type(job, event.code, event.message)))
     spans.sort(key=lambda span: (-span[0], span[1], span[3]))
     for duration, start, end, context in spans[:LONGEST_EVENTS]:
-        job.metric(slot, duration.total_seconds(), 's',
+        job.make_metric(slot, duration.total_seconds(), 's',
                    scope=Scope(job.device, Period(start, end)), context=context)
 
 
-def timeline(job: Calculation) -> None:
+def summarize_event_timeline(job: GoalCalculation) -> None:
     """Дать хронологическую сводку, не продолжая открытые события.
 
     Args:
         job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
     """
-    entries = _events(job, job.device)
+    entries = _read_device_events(job, job.device)
     if not entries:
         return
     # Informational без окончания — обычная отметка. Длительность важна только у Stop.
     open_stops = sum(event.end is None and event.status == 'Stop' for event in entries)
-    job.apply(job.metric('open_stops', open_stops, 'count'))
+    job.apply_rules(job.make_metric('open_stops', open_stops, 'count'))
     job.memory.current.limited |= open_stops > 0
-    job.metric('unknown_ends', sum(event.end is None for event in entries), 'count')
-    job.metric('records', len(entries), 'count')
+    job.make_metric('unknown_ends', sum(event.end is None for event in entries), 'count')
+    job.make_metric('records', len(entries), 'count')
     for status, records in Counter(event.status for event in entries).most_common():
-        job.metric('status_records', records, 'count', context=status)
+        job.make_metric('status_records', records, 'count', context=status)
     for label, event in [('first', entries[0]), ('last', entries[-1])]:
-        job.metric(label, event.start.isoformat(), 'UTC')
+        job.make_metric(label, event.start.isoformat(), 'UTC')
     notable = [event for event in entries if event.status not in ('Informational', 'Warning')]
-    _longest(job, notable, 'event_seconds')
+    _record_longest_event(job, notable, 'event_seconds')
 
 
-def stops(job: Calculation) -> None:
+def summarize_stops(job: GoalCalculation) -> None:
     """Объединить закрытые Stop в пределах одной турбины и периода запроса.
 
     Args:
         job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
     """
-    entries = _events(job, job.device)
+    entries = _read_device_events(job, job.device)
     if not entries:
         return
     spans = merge_stops(entries, job.period)
     duration = sum((span.end - span.start).total_seconds() for span in spans)
-    job.apply(job.metric('union_seconds', duration, 's'))
-    job.metric('intervals', len(spans), 'count')
+    job.apply_rules(job.make_metric('union_seconds', duration, 's'))
+    job.make_metric('intervals', len(spans), 'count')
     groups = defaultdict(list)
     for event in entries:
         if event.status == 'Stop':
-            groups[_event_type(job, event.code, event.message)].append(event)
+            groups[_format_event_type(job, event.code, event.message)].append(event)
     for context, group in groups.items():
         merged = merge_stops(group, job.period)
         if merged:
             seconds = sum((span.end - span.start).total_seconds() for span in merged)
-            job.metric('type_seconds', seconds, 's', context=context)
-            job.metric('type_stops', len(merged), 'count', context=context)
-    _longest(job, [event for event in entries if event.status == 'Stop'], 'longest_seconds')
+            job.make_metric('type_seconds', seconds, 's', context=context)
+            job.make_metric('type_stops', len(merged), 'count', context=context)
+    _record_longest_event(job, [event for event in entries if event.status == 'Stop'], 'longest_seconds')
 
 
-def communication_groups(job: Calculation) -> None:
+def group_communication_events(job: GoalCalculation) -> None:
     """Сравнить восстановления разных машин при точном совпадении начала связи.
 
     Args:
         job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
     """
-    entries = [event for device in job.data.turbines for event in _events(job, device)]
+    entries = [event for device in job.data.turbines for event in _read_device_events(job, device)]
     if not entries:
         return
     groups = recovery_times(event for event in entries if event.start >= job.period.start)
@@ -775,18 +775,18 @@ def communication_groups(job: Calculation) -> None:
         spread_seconds = (last_recovery - min(devices.values())).total_seconds()
         scope = Scope(job.device, Period(start, min(last_recovery, job.period.end)))
         for device, restored in devices.items():
-            job.metric('recovered_at', restored.isoformat(), 'UTC', scope=scope, context=device)
+            job.make_metric('recovered_at', restored.isoformat(), 'UTC', scope=scope, context=device)
 
-        matched = job.apply(job.metric('devices', len(devices), 'count', scope=scope),
-                            job.metric('spread', spread_seconds, 's', scope=scope))
+        matched = job.apply_rules(job.make_metric('devices', len(devices), 'count', scope=scope),
+                            job.make_metric('spread', spread_seconds, 's', scope=scope))
         if job.plan.selection_rule in matched:
             group_count += 1
-            job.metric('group_devices', len(devices), 'count', scope=scope)
+            job.make_metric('group_devices', len(devices), 'count', scope=scope)
 
-    job.metric('group_count', group_count, 'count')
+    job.make_metric('group_count', group_count, 'count')
 
 
-def _previous_stops(job: Calculation) -> dict[tuple[str, str, str], int] | None:
+def _count_previous_stop_starts(job: GoalCalculation) -> dict[tuple[str, str, str], int] | None:
     """Сосчитать остановки за предшествующий период такой же длины.
 
     Пустой журнал не отличить от незагруженного, поэтому загрузку проверяем
@@ -800,11 +800,11 @@ def _previous_stops(job: Calculation) -> dict[tuple[str, str, str], int] | None:
     """
     start = job.period.start
     scope = Scope(job.device, Period(start - (job.period.end - start), start))
-    rows = job.data.journal(scope)
+    rows = job.data.read_journal(scope)
     if not rows:
         return None
-    key = TURBINE + 'power_kw'
-    if NOT_LOADED in job.data.load(scope, (key,))[key].quality_codes:
+    key = TURBINE_CHANNEL_PREFIX + 'power_kw'
+    if NOT_LOADED in job.data.load_channels(scope, (key,))[key].quality_codes:
         return None
     job.sources.update(dict.fromkeys(source for _, source in rows[:1]))
     events = (event for event, _ in rows if event.start >= scope.period.start)
@@ -812,38 +812,38 @@ def _previous_stops(job: Calculation) -> dict[tuple[str, str, str], int] | None:
     return {kind: starts for kind, (starts, _) in counts.items()}
 
 
-def repeats(job: Calculation) -> None:
+def count_repeated_stops(job: GoalCalculation) -> None:
     """Разделять одинаковые коды с разными сообщениями и считать повторные типы.
 
     Args:
         job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
     """
-    entries = _events(job, job.device)
+    entries = _read_device_events(job, job.device)
     if not entries:
         return
     events = (event for event in entries if event.start >= job.period.start)
     counts = stop_counts(events, int(job.parameters['days']))
     repeated_types = 0
     for (_, code, message), (starts, peak) in counts.items():
-        context = _event_type(job, code, message)
-        job.metric('closed_starts', starts, 'count', context=context)
-        fact = job.metric('peak_stops', peak, 'count', context=context)
-        if job.plan.selection_rule in job.apply(fact, context=context):
+        context = _format_event_type(job, code, message)
+        job.make_metric('closed_starts', starts, 'count', context=context)
+        fact = job.make_metric('peak_stops', peak, 'count', context=context)
+        if job.plan.selection_rule in job.apply_rules(fact, context=context):
             repeated_types += 1
 
-    previous = _previous_stops(job)
+    previous = _count_previous_stop_starts(job)
     if previous is not None:
         for (_, code, message) in counts:
-            job.metric('previous_starts', previous.get((job.device, code, message), 0), 'count',
-                       context=_event_type(job, code, message))
-        job.metric('total_starts', sum(starts for starts, _ in counts.values()), 'count')
-        job.metric('previous_total', sum(previous.values()), 'count')
+            job.make_metric('previous_starts', previous.get((job.device, code, message), 0), 'count',
+                       context=_format_event_type(job, code, message))
+        job.make_metric('total_starts', sum(starts for starts, _ in counts.values()), 'count')
+        job.make_metric('previous_total', sum(previous.values()), 'count')
 
     job.data.repeats[job.scope] = repeated_types
-    job.metric('repeated_types', repeated_types, 'count')
+    job.make_metric('repeated_types', repeated_types, 'count')
 
 
-def _device_ranks(totals: dict[str, float]) -> dict[str, int]:
+def _rank_devices_by_total(totals: dict[str, float]) -> dict[str, int]:
     """Упорядочить машины по убыванию; одинаковым значениям дать одинаковое место.
 
     Args:
@@ -863,14 +863,14 @@ def _device_ranks(totals: dict[str, float]) -> dict[str, int]:
     return ranks
 
 
-def priorities(job: Calculation) -> None:
+def rank_maintenance_priorities(job: GoalCalculation) -> None:
     """Сопоставить недовыработку на общих метках и отдельно оценить повторы Stop.
 
     Args:
         job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
     """
     devices = job.data.turbines
-    losses_by_device = {device: job.read(device, job.channels)[TOTAL_LOSS_CHANNEL].values
+    losses_by_device = {device: job.read_channels(device, job.channels)[TOTAL_LOSS_CHANNEL].values
                         for device in devices}
     totals = {
         device: fsum(max(value, 0) for value in values if value is not None)
@@ -879,20 +879,20 @@ def priorities(job: Calculation) -> None:
     common_indices = [index for index, row in enumerate(zip(*losses_by_device.values()))
                       if None not in row]
 
-    job.metric('common', len(common_indices), 'count')
+    job.make_metric('common', len(common_indices), 'count')
     changes = overlap = None
     energy_leaders = []
     if common_indices:
         shared = {device: fsum(max(values[index], 0) for index in common_indices)
                   for device, values in losses_by_device.items()}
-        original_ranks = _device_ranks(totals)
-        common_ranks = _device_ranks(shared)
+        original_ranks = _rank_devices_by_total(totals)
+        common_ranks = _rank_devices_by_total(shared)
         changes = sum(common_ranks[device] != original_ranks[device] for device in devices)
         for device, rank in common_ranks.items():
-            job.metric('common_rank', rank, 'count', context=device)
-            job.metric('common_kwh', shared[device], 'kWh', context=device)
+            job.make_metric('common_rank', rank, 'count', context=device)
+            job.make_metric('common_kwh', shared[device], 'kWh', context=device)
         for device, rank in original_ranks.items():
-            job.metric('loss_rank', rank, 'count', context=device)
+            job.make_metric('loss_rank', rank, 'count', context=device)
 
         energy_leaders = [device for device, rank in common_ranks.items()
                           if rank == 1 and shared[device] > 0]
@@ -901,27 +901,27 @@ def priorities(job: Calculation) -> None:
             attribution = job.data.loss_attributions.get(Scope(leader, job.period))
             if attribution is not None:
                 job.sources.update(dict.fromkeys(
-                    source for event, source in job.data.journal(Scope(leader, job.period))
+                    source for event, source in job.data.read_journal(Scope(leader, job.period))
                     if event.device == leader and event.status == 'Stop'
                 ))
-                groups = _attributed_losses(job, leader, attribution, common_indices)
+                groups = _sum_losses_by_cause(job, leader, attribution, common_indices)
                 for group, energy_kwh in groups.items():
-                    job.metric('leader_group_kwh', energy_kwh, 'kWh', context=group)
+                    job.make_metric('leader_group_kwh', energy_kwh, 'kWh', context=group)
 
     frequencies = {device: job.data.repeats.get(Scope(device, job.period)) for device in devices}
     if frequencies and None not in frequencies.values():
-        repeat_ranks = _device_ranks(frequencies)
+        repeat_ranks = _rank_devices_by_total(frequencies)
         if max(frequencies.values()) > 0:
             for device, rank in repeat_ranks.items():
-                job.metric('repeat_rank', rank, 'count', context=device)
+                job.make_metric('repeat_rank', rank, 'count', context=device)
             if energy_leaders:
                 overlap = sum(repeat_ranks[device] == 1 for device in energy_leaders)
 
-    job.apply(job.metric('rank_changes', changes, 'count'),
-              job.metric('shared_leaders', overlap, 'count'))
+    job.apply_rules(job.make_metric('rank_changes', changes, 'count'),
+              job.make_metric('shared_leaders', overlap, 'count'))
 
 
-def _samples(job: Calculation, device: str) -> Iterator[Sample]:
+def _iter_device_samples(job: GoalCalculation, device: str) -> Iterator[Sample]:
     """Построить ряд в порядке полей Sample, сохраняя пропуски на общей сетке.
 
     Args:
@@ -934,15 +934,15 @@ def _samples(job: Calculation, device: str) -> Iterator[Sample]:
     columns = ('power_kw', 'rotor_rpm', 'ambient_c', 'oil_c', 'oil_pressure_bar',
                'metal_particles', 'wind_speed_ms', 'wind_sensor_2_ms', 'wind_direction_deg',
                'potential_kw', 'setpoint_kw', 'export_kwh', 'lost_kwh')
-    job.read(device, job.channels)
+    job.read_channels(device, job.channels)
     scope = Scope(device, job.period)
-    series_by_column = [job.data.series.get((scope, TURBINE + column)) for column in columns]
+    series_by_column = [job.data.series.get((scope, TURBINE_CHANNEL_PREFIX + column)) for column in columns]
     for index in range((job.period.end - job.period.start) // STEP):
         yield Sample(device, *(channel.values[index] if channel else None
                                for channel in series_by_column))
 
 
-def temperature(job: Calculation) -> None:
+def detect_oil_heating(job: GoalCalculation) -> None:
     """Найти непрерывные серии нагрева относительно медианы рабочих аналогов.
 
     Args:
@@ -950,14 +950,14 @@ def temperature(job: Calculation) -> None:
     """
     rated_kw = job.data.assets[job.device].get('rated_kw')
     if not rated_kw or rated_kw <= 0:
-        job.limit('Нет номинальной мощности для выбора аналогов.')
+        job.record_limitation('Нет номинальной мощности для выбора аналогов.')
         return
     devices = job.data.turbines
     target = devices.index(job.device)
     band = rated_kw * job.parameters['load_fraction']
     comparable = 0
     hot_times = []
-    samples = [_samples(job, device) for device in devices]
+    samples = [_iter_device_samples(job, device) for device in devices]
     for index, fleet in enumerate(zip(*samples)):
         delta = oil_delta(
             fleet[target], fleet, band, minimum_peers=int(job.parameters['minimum_peers']),
@@ -968,22 +968,22 @@ def temperature(job: Calculation) -> None:
             if delta > job.parameters['delta_c']:
                 hot_times.append(job.period.start + STEP * index)
 
-    job.metric('comparable_hours', comparable / 6, 'h')
+    job.make_metric('comparable_hours', comparable / 6, 'h')
     accepted = []
     for episode in series(hot_times):
         scope = Scope(job.device, Period(episode[0], episode[-1] + STEP))
-        fact = job.metric('run_length', len(episode), 'count', scope=scope)
-        if job.plan.selection_rule in job.apply(fact):
+        fact = job.make_metric('run_length', len(episode), 'count', scope=scope)
+        if job.plan.selection_rule in job.apply_rules(fact):
             accepted.append(episode)
-            job.metric('episode_minutes', (scope.period.end - scope.period.start).total_seconds() / 60,
+            job.make_metric('episode_minutes', (scope.period.end - scope.period.start).total_seconds() / 60,
                        'min', scope=scope)
-    job.metric('episode_count', len(accepted) if comparable else None, 'count')
+    job.make_metric('episode_count', len(accepted) if comparable else None, 'count')
     minutes = sum(len(episode) for episode in accepted) * STEP.total_seconds() / 60
-    job.metric('total_minutes', minutes if comparable else None, 'min')
+    job.make_metric('total_minutes', minutes if comparable else None, 'min')
     job.data.hot_runs[job.scope] = accepted
 
 
-def pressure(job: Calculation) -> None:
+def compare_oil_pressure(job: GoalCalculation) -> None:
     """Для серий родительской проверки сопоставить давление с предшествующим часом.
 
     Args:
@@ -991,10 +991,10 @@ def pressure(job: Calculation) -> None:
     """
     episodes = job.data.hot_runs.get(job.scope, [])
     if not episodes:
-        job.limit('Нет подходящих эпизодов для сопоставления давления.')
+        job.record_limitation('Нет подходящих эпизодов для сопоставления давления.')
         return
     samples = {job.period.start + STEP * index: sample
-               for index, sample in enumerate(_samples(job, job.device))}
+               for index, sample in enumerate(_iter_device_samples(job, job.device))}
     lower = compared = 0
     for episode in episodes:
         scope = Scope(job.device, Period(episode[0], episode[-1] + STEP))
@@ -1003,25 +1003,25 @@ def pressure(job: Calculation) -> None:
             rotor_band_rpm=job.parameters['rotor_band_rpm'],
         )
         particles = [samples[time].particles for time in episode if samples[time].particles is not None]
-        job.metric('pressure_delta', delta, 'bar', scope=scope)
+        job.make_metric('pressure_delta', delta, 'bar', scope=scope)
         change = None
         if delta is not None:
             before = median(samples[time].pressure for time in episode) - delta
             change = delta / before if before > 0 else None
-        matched = job.apply(job.metric('pressure_change', change, '1', scope=scope))
+        matched = job.apply_rules(job.make_metric('pressure_change', change, '1', scope=scope))
         compared += change is not None
         lower += job.plan.selection_rule in matched
-        job.metric('particle_peak', max(particles, default=None), 'count', scope=scope)
-    job.metric('lower_episodes', lower if compared else None, 'count')
+        job.make_metric('particle_peak', max(particles, default=None), 'count', scope=scope)
+    job.make_metric('lower_episodes', lower if compared else None, 'count')
 
 
-def _minimum_sample(job: Calculation) -> int:
+def _minimum_comparison_size(job: GoalCalculation) -> int:
     """Прочитать проверенный при загрузке порог правила сравнения мощности."""
     return next(int(item.value) for rule in job.rules for item in rule.parameters
                 if item.key == 'sample')
 
 
-def wind_bins(job: Calculation) -> None:
+def compare_power_by_wind_bin(job: GoalCalculation) -> None:
     """Сравнить машины одинаковой высоты по общему диапазону скорости второго датчика.
 
     Args:
@@ -1029,11 +1029,11 @@ def wind_bins(job: Calculation) -> None:
     """
     height = job.data.assets[job.device].get('height_m')
     pairs = defaultdict(list)
-    target = list(_samples(job, job.device))
+    target = list(_iter_device_samples(job, job.device))
     for peer in job.data.turbines:
         if peer == job.device or not height or job.data.assets[peer].get('height_m') != height:
             continue
-        for index, (left, right) in enumerate(zip(target, _samples(job, peer))):
+        for index, (left, right) in enumerate(zip(target, _iter_device_samples(job, peer))):
             if (left.power or 0) <= 0 or (right.power or 0) <= 0:
                 continue
             if left.sensor is None or right.sensor is None:
@@ -1043,31 +1043,32 @@ def wind_bins(job: Calculation) -> None:
             if int(left.sensor) == int(right.sensor):
                 pairs[peer, int(left.sensor)].append((left.power - right.power, index))
 
-    minimum = _minimum_sample(job)
+    minimum = _minimum_comparison_size(job)
     for (peer, speed), values in pairs.items():
         group = WindGroup(peer, speed, len(values), None, len(values) >= minimum)
         context = f'{job.device}–{peer}, ветер {speed}–{speed + 1} м/с'
         difference = median(value for value, _ in values)
         days = {(job.period.start + index * STEP).date() for _, index in values}
-        job.metric('days', len(days), 'count', context=context)
-        job.apply(job.metric('median_delta', difference, 'kW', context=context, wind=group),
-                  job.metric('count', len(values), 'count', context=context),
+        job.make_metric('days', len(days), 'count', context=context)
+        job.apply_rules(job.make_metric('median_delta', difference, 'kW', context=context, wind=group),
+                  job.make_metric('count', len(values), 'count', context=context),
                   context=context)
     job.data.wind_pairs[job.scope] = pairs
 
 
-def sectors(job: Calculation) -> None:
+def compare_power_by_sector(job: GoalCalculation) -> None:
     """Сравнить сектор на соседа с поперечным контролем в той же паре и группе ветра.
 
     Args:
         job: Задача расчёта с выбранным объектом, периодом UTC и рабочей памятью.
     """
-    directions = job.read(job.device, job.channels)[TURBINE + 'wind_direction_deg'].values
+    directions = job.read_channels(job.device, job.channels)[TURBINE_CHANNEL_PREFIX + 'wind_direction_deg'].values
     width = job.parameters['width_deg']
-    minimum = _minimum_sample(job)
+    minimum = _minimum_comparison_size(job)
     for (peer, speed), values in job.data.wind_pairs.get(job.scope, {}).items():
         for device in (job.device, peer):
-            job.read(device, (TURBINE + 'power_kw', TURBINE + 'wind_sensor_2_ms'))
+            job.read_channels(device,
+                              (TURBINE_CHANNEL_PREFIX + 'power_kw', TURBINE_CHANNEL_PREFIX + 'wind_sensor_2_ms'))
         positions = [(job.data.assets[device].get('latitude'),
                       job.data.assets[device].get('longitude')) for device in (job.device, peer)]
         if any(None in point for point in positions):
@@ -1078,27 +1079,27 @@ def sectors(job: Calculation) -> None:
             direction = directions[index]
             if direction is None or not 0 <= direction <= 360:
                 continue
-            gap = angle_gap(direction, axis)
-            if gap <= width:
+            angle_gap_deg = angle_gap(direction, axis)
+            if angle_gap_deg <= width:
                 sector.append(difference)
-            elif abs(gap - 90) <= width:
+            elif abs(angle_gap_deg - 90) <= width:
                 control.append(difference)
 
         if sector and control:
             context = (f'{job.device}–{peer}, ветер {speed}–{speed + 1} м/с, '
                        f'наблюдений {len(sector)} и {len(control)}')
-            usual = median(control)
+            control_median_kw = median(control)
             group = WindGroup(peer, speed, len(sector), len(control),
                               min(len(sector), len(control)) >= minimum)
-            job.metric('control_delta', usual, 'kW', context=context, wind=group)
-            job.apply(job.metric('sector_delta', median(sector), 'kW', context=context, wind=group),
-                      job.metric('sector_gap', median(sector) - usual, 'kW', context=context),
-                      job.metric('smallest_sample', min(len(sector), len(control)), 'count',
+            job.make_metric('control_delta', control_median_kw, 'kW', context=context, wind=group)
+            job.apply_rules(job.make_metric('sector_delta', median(sector), 'kW', context=context, wind=group),
+                      job.make_metric('sector_gap', median(sector) - control_median_kw, 'kW', context=context),
+                      job.make_metric('smallest_sample', min(len(sector), len(control)), 'count',
                                  context=context),
                       context=context)
 
 
-def balance(job: Calculation) -> None:
+def calculate_energy_balance(job: GoalCalculation) -> None:
     """Сопоставить парк и сетевой счётчик только на общих заполненных окнах.
 
     Args:
@@ -1106,12 +1107,12 @@ def balance(job: Calculation) -> None:
     """
     meters = [device for device, props in job.data.assets.items() if props.get('kind') == 'meter']
     if len(meters) != 1 or not job.data.turbines:
-        job.limit('Не определён состав парка или сетевой счётчик.')
+        job.record_limitation('Не определён состав парка или сетевой счётчик.')
         return
     meter_key = 'meter_measurements.export_kwh'
-    meter = job.read(meters[0], (meter_key,))[meter_key]
-    export_key = TURBINE + 'export_kwh'
-    turbines = [job.read(device, (export_key,))[export_key] for device in job.data.turbines]
+    meter = job.read_channels(meters[0], (meter_key,))[meter_key]
+    export_key = TURBINE_CHANNEL_PREFIX + 'export_kwh'
+    turbines = [job.read_channels(device, (export_key,))[export_key] for device in job.data.turbines]
 
     common = 0
     farm_kwh = meter_kwh = 0.0
@@ -1121,16 +1122,16 @@ def balance(job: Calculation) -> None:
             meter_kwh += measured
             farm_kwh += fsum(exports)
 
-    job.apply(job.metric('common', common, 'count'))
+    job.apply_rules(job.make_metric('common', common, 'count'))
     for key, value in [('farm', farm_kwh), ('meter', meter_kwh), ('difference', farm_kwh - meter_kwh)]:
-        job.metric(f'{key}_kwh', value if common else None, 'kWh')
+        job.make_metric(f'{key}_kwh', value if common else None, 'kWh')
 
 
 @dataclass(frozen=True, slots=True)
-class Operation:
+class CalculationSpec:
     """Контракт функции, включая допустимые показатели, параметры и способ отбора."""
 
-    calculate: Callable[[Calculation], None]
+    calculate: Callable[[GoalCalculation], None]
     outputs: tuple[str, ...]
     parameters: tuple[str, ...] = ()
     selection: bool = False
@@ -1138,13 +1139,13 @@ class Operation:
     covered: tuple[str, ...] = ()
 
 
-OPERATIONS = {
-    'monthly_energy': Operation(
-        monthly_energy, ('observed_mwh', 'capacity_factor', 'present', 'expected'),
+CALCULATION_SPECS = {
+    'monthly_energy': CalculationSpec(
+        calculate_monthly_energy, ('observed_mwh', 'capacity_factor', 'present', 'expected'),
         covered=('observed_mwh', 'capacity_factor'),
     ),
-    'losses': Operation(
-        losses, ('positive_kwh', 'negative_kwh', 'balance_kwh', 'largest_signed_residual_kwh',
+    'losses': CalculationSpec(
+        calculate_energy_losses, ('positive_kwh', 'negative_kwh', 'balance_kwh', 'largest_signed_residual_kwh',
                  'absolute_residual_kwh', 'deviations', 'stop_intervals', 'verified_windows',
                  'stop_kwh', 'limit_kwh', 'lagging_kwh', 'unexplained_kwh',
                  'stop_share', 'limit_share', 'lagging_share', 'unexplained_share'),
@@ -1152,47 +1153,50 @@ OPERATIONS = {
         summable=('positive_kwh', 'negative_kwh', 'balance_kwh',
                   'stop_kwh', 'limit_kwh', 'lagging_kwh', 'unexplained_kwh'),
     ),
-    'priorities': Operation(
-        priorities, ('common', 'common_rank', 'common_kwh', 'loss_rank', 'repeat_rank', 'rank_changes',
+    'priorities': CalculationSpec(
+        rank_maintenance_priorities,
+        ('common', 'common_rank', 'common_kwh', 'loss_rank', 'repeat_rank', 'rank_changes',
                      'shared_leaders', 'leader_group_kwh'),
     ),
-    'timeline': Operation(
-        timeline, ('open_stops', 'unknown_ends', 'records', 'status_records', 'first', 'last',
+    'timeline': CalculationSpec(
+        summarize_event_timeline, ('open_stops', 'unknown_ends', 'records', 'status_records', 'first', 'last',
                    'event_seconds'),
     ),
-    'stops': Operation(
-        stops, ('union_seconds', 'intervals', 'type_seconds', 'type_stops', 'longest_seconds'),
+    'stops': CalculationSpec(
+        summarize_stops, ('union_seconds', 'intervals', 'type_seconds', 'type_stops', 'longest_seconds'),
     ),
-    'communication': Operation(
-        communication_groups, ('devices', 'spread', 'recovered_at', 'group_devices', 'group_count'),
+    'communication': CalculationSpec(
+        group_communication_events, ('devices', 'spread', 'recovered_at', 'group_devices', 'group_count'),
         selection=True,
     ),
-    'low_power': Operation(
-        low_power, ('deficit_kw', 'deficit_at', 'intervals', 'deviations', 'stop_intervals',
+    'low_power': CalculationSpec(
+        calculate_power_deficit, ('deficit_kw', 'deficit_at', 'intervals', 'deviations', 'stop_intervals',
                     'lag_seconds', 'episode_kwh', 'verified_windows'),
         ('load_fraction', 'limit_tolerance', 'min_speed', 'max_speed'),
         covered=('deficit_kw',),
     ),
-    'repeats': Operation(
-        repeats, ('closed_starts', 'peak_stops', 'repeated_types', 'previous_starts', 'total_starts',
+    'repeats': CalculationSpec(
+        count_repeated_stops, ('closed_starts', 'peak_stops', 'repeated_types', 'previous_starts', 'total_starts',
                   'previous_total'), ('days',), selection=True,
     ),
-    'temperature': Operation(
-        temperature, ('comparable_hours', 'run_length', 'episode_count', 'episode_minutes',
+    'temperature': CalculationSpec(
+        detect_oil_heating, ('comparable_hours', 'run_length', 'episode_count', 'episode_minutes',
                       'total_minutes'),
         ('delta_c', 'load_fraction', 'ambient_band_c', 'minimum_peers'), selection=True,
     ),
-    'pressure': Operation(
-        pressure, ('pressure_delta', 'pressure_change', 'particle_peak', 'lower_episodes'),
+    'pressure': CalculationSpec(
+        compare_oil_pressure, ('pressure_delta', 'pressure_change', 'particle_peak', 'lower_episodes'),
         ('prior_steps', 'rotor_band_rpm'), selection=True,
     ),
-    'wind_bins': Operation(wind_bins, ('days', 'count', 'median_delta'), ('min_speed', 'max_speed')),
-    'sectors': Operation(
-        sectors, ('sector_delta', 'control_delta', 'sector_gap', 'smallest_sample'), ('width_deg',),
+    'wind_bins': CalculationSpec(
+        compare_power_by_wind_bin, ('days', 'count', 'median_delta'), ('min_speed', 'max_speed')
     ),
-    'balance': Operation(balance, ('common', 'farm_kwh', 'meter_kwh', 'difference_kwh')),
-    'coverage': Operation(
-        coverage_check, ('journal_records', 'longest_gap', 'present', 'expected'),
+    'sectors': CalculationSpec(
+        compare_power_by_sector, ('sector_delta', 'control_delta', 'sector_gap', 'smallest_sample'), ('width_deg',),
+    ),
+    'balance': CalculationSpec(calculate_energy_balance, ('common', 'farm_kwh', 'meter_kwh', 'difference_kwh')),
+    'coverage': CalculationSpec(
+        check_channel_coverage, ('journal_records', 'longest_gap', 'present', 'expected'),
         covered=('present', 'expected'),
     ),
 }
@@ -1241,7 +1245,7 @@ def validate_operations(bundle: Bundle) -> None:
     """
     channels = {signal.key for signal in bundle.signals}
     for plan in bundle.execution:
-        operation = OPERATIONS.get(plan.operation)
+        operation = CALCULATION_SPECS.get(plan.operation)
         if operation is None:
             raise ContractError(f'Неизвестная операция {plan.operation}')
 
@@ -1280,7 +1284,7 @@ def validate_operations(bundle: Bundle) -> None:
                 continue
             if slot not in slots:
                 raise ContractError(f'Неизвестный показатель сводки {plan.goal}')
-            uses_coverage = any(tag in template for tag in ('{channels}', '{usable}', '{expected}'))
+            uses_coverage = any(placeholder in template for placeholder in ('{channels}', '{usable}', '{expected}'))
             if uses_coverage and slot not in operation.covered + operation.summable:
                 raise ContractError(f'У показателя {slot} нет покрытия')
         if not set(operation.summable).issuperset(plan.sum_slots):

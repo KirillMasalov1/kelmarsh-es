@@ -27,11 +27,11 @@ POST /v1/analyses с уникальным UUID, объектом «1», окно
 | [postgres_facts](postgres_facts.py) | read_journal выбирает страницу событий по устройствам, периоду и строке поиска | GET /v1/journal |
 | [catalog](catalog.py) | build_catalog объединяет Bundle и паспорта. Catalog разрешает связи, классы, цели и продукции | Работает |
 | [engine](engine.py) | run_analysis связывает план, чтение, вывод и объяснение | Граф F01–F14 |
-| [memory](memory.py) | Task задаёт проверку и набор каналов, WorkingMemory.evaluate применяет продукции, finish собирает Memory | На один запрос |
-| [calculations](calculations.py) | Snapshot.load и journal читают данные, Calculation передаёт входы операциям и сохраняет Fact, validate_operations проверяет реестр | [Операции по целям](../knowledge/goals/execution.yaml) |
+| [memory](memory.py) | CheckTask задаёт проверку и набор каналов, WorkingMemory.evaluate применяет продукции, finish собирает Memory | На один запрос |
+| [calculations](calculations.py) | AnalysisSnapshot.load_channels и read_journal читают данные, GoalCalculation передаёт входы операциям и сохраняет Fact, validate_operations проверяет реестр | [Операции по целям](../knowledge/goals/execution.yaml) |
 | [losses](losses.py), [features](features.py) | Измерения → расчётные значения | Расчёты используются движком и аудитом |
 | [evaluator](evaluator.py) | Правило, проверка и факты → Evaluation | Исполнение одной продукции работает |
-| [verification](verification.py) | verify сопоставляет измерения с критериями F02/F07, review_rules собирает оценки по решениям правил | Оценки, примеры и следующие действия |
+| [verification](verification.py) | verify_deviation_hypotheses сопоставляет измерения с критериями F02/F07, review_rule_decisions собирает оценки по решениям правил | Оценки, примеры и следующие действия |
 | [scenario_checks](scenario_checks.py) | review_scenario оценивает наблюдения по критериям сценария | Результаты Verification для отчёта |
 | [explanation](explanation.py) | explain проверяет ссылки и формирует Report | Работает |
 | [answer_data](answer_data.py) | prepare_answer готовит исходные значения для строк отчёта. Считает сводные суммы, подбирает сравнения и связывает повторения с решениями из памяти. AnswerIndex строится один раз на отчёт | Факты и решения завершённой экспертизы |
@@ -60,10 +60,10 @@ POST /v1/analyses с уникальным UUID, объектом «1», окно
 
 ### Граница между знаниями и кодом
 
-Operation в calculations.py описывает допустимые выходы, параметры и
+CalculationSpec в calculations.py описывает допустимые выходы, параметры и
 возможность суммирования. БЗ выбирает операцию, пороги, правило отбора,
 показатели и [шаблоны ответа](../knowledge/goals/presentation.yaml).
-Calculation.metric присваивает показателю префикс текущей цели.
+GoalCalculation.make_metric присваивает показателю префикс текущей цели.
 WorkingMemory.finish сохраняет подписи и шаблоны. explain строит сводку
 без чтения БЗ. Идентификатор F02.audit.v1 в losses.py обозначает версию
 проверяемой формулы, выбор маршрута от этой строки не зависит.
@@ -85,15 +85,15 @@ WorkingMemory.finish сохраняет подписи и шаблоны. explai
 ### Проверка версий
 
 В calculations.stop_alignment отбираются метки отклонений и покрытие Stop
-для F02 и F07. В verification.verify используются те же ряды Snapshot,
-журнал и аналоги. verification.review_rules читает сохранённые решения F10
+для F02 и F07. В verification.verify_deviation_hypotheses используются те же ряды AnalysisSnapshot,
+журнал и аналоги. verification.review_rule_decisions читает сохранённые решения F10
 и F12. Движок передаёт группы Verification в Outcome. answers.compose_answer
 строит краткий вывод по ним. Проверки в tests/test_verification.py и
 tests/test_engine.py. См. [ADR-018](../docs/decisions/018-verification.md).
 
-Для F11 verification.review_rules читает WIND.01. Для остальных девяти
+Для F11 verification.review_rule_decisions читает WIND.01. Для остальных девяти
 вопросов scenario_checks.review_scenario связывает результаты расчёта
-Calculation.outputs и показания того же снимка с гипотезами каталога.
+GoalCalculation.outputs и показания того же снимка с гипотезами каталога.
 Движок может дополнить F09 проверкой F10 и F11 проверкой F12.
 answers.compose_verdict формирует вывод по запрошенному вопросу и указывает
 следующий шаг. Примеры есть в tests/test_scenario_checks.py.

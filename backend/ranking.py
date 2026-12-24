@@ -8,7 +8,7 @@ from .domain import Verification
 
 
 @dataclass(frozen=True, slots=True)
-class Evidence:
+class EvidenceCounts:
     """Числа однородных наблюдений одной версии на одном объекте."""
 
     confirmed: int
@@ -18,7 +18,7 @@ class Evidence:
     total: int
 
     @property
-    def priority(self) -> tuple[Fraction, Fraction, Fraction, int] | None:
+    def ranking_key(self) -> tuple[Fraction, Fraction, Fraction, int] | None:
         """Сравнить доли поддержки и прямых подтверждений, затем полноту проверки."""
         if self.conflict or not self.positive:
             return None
@@ -26,7 +26,7 @@ class Evidence:
         return (Fraction(self.positive, self.total), Fraction(self.confirmed, self.total),
                 Fraction(assessed, self.total), assessed)
 
-    def describe(self) -> str:
+    def describe_support(self) -> str:
         """Показать полный знаменатель даже при единственном доступном сравнении."""
         if self.conflict:
             return 'Есть противоречия. Сначала сверьте данные.'
@@ -71,15 +71,15 @@ def rank_hypotheses(reviews: tuple[Verification, ...]) -> tuple[Verification, ..
     for (device, unit), versions in groups.items():
         evidence = {}
         for name, counts in versions.items():
-            evidence[name] = Evidence(
+            evidence[name] = EvidenceCounts(
                 counts['confirmed'], counts['confirmed'] + counts['supported'],
                 counts['against'] + counts['refuted'], counts['conflict'], counts.total(),
             )
-        priorities = {name: row.priority for name, row in evidence.items()}
+        priorities = {name: row.ranking_key for name, row in evidence.items()}
         scores = sorted({key for key in priorities.values() if key is not None}, reverse=True)
         places = {key: position for position, key in enumerate(scores, 1)}
         for name, row in evidence.items():
-            labels[device, unit, name] = (places.get(priorities[name]), row.describe())
+            labels[device, unit, name] = (places.get(priorities[name]), row.describe_support())
 
     ranked = []
     for item in reviews:

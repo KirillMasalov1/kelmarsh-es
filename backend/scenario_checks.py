@@ -9,12 +9,12 @@ from statistics import median
 
 from knowledge.definitions import Hypothesis
 
-from .calculations import TURBINE, Calculation
+from .calculations import TURBINE_CHANNEL_PREFIX, GoalCalculation
 from .domain import Period, Property, Quality, Rule, Scope, Source, Verification
 from .features import STEP, merge_stops
 
 
-WIND_PAIR_CHANNELS = tuple(TURBINE + key for key in (
+WIND_PAIR_CHANNELS = tuple(TURBINE_CHANNEL_PREFIX + key for key in (
     'wind_sensor_1_ms', 'wind_sensor_2_ms', 'power_kw',
 ))
 COMPARISONS = {'gt': gt, 'eq': eq}
@@ -33,7 +33,7 @@ class Observation:
     skip: bool = False
 
 
-def output(job: Calculation) -> Iterator[Observation]:
+def check_output_change(job: GoalCalculation) -> Iterator[Observation]:
     """Сравнить половины периода на парных метках. Лишнюю центральную метку исключить.
 
     Args:
@@ -43,12 +43,13 @@ def output(job: Calculation) -> Iterator[Observation]:
         Наблюдения по версиям с основанием, размером выборки и результатом сравнения.
     """
     columns = ('export_kwh', 'wind_speed_ms', 'power_kw')
-    channels = job.read(job.device, tuple(TURBINE + key for key in columns))
-    energy, wind, power = (channels[TURBINE + key].values for key in columns)
+    channels = job.read_channels(job.device, tuple(TURBINE_CHANNEL_PREFIX + key for key in columns))
+    energy, wind, power = (channels[TURBINE_CHANNEL_PREFIX + key].values for key in columns)
     # Сравниваем генерацию без зарегистрированных потерь от ограничения и простоя.
-    exclusions = job.read(job.device, (TURBINE + 'downtime_kwh', TURBINE + 'curtailment_kwh'))
-    downtime = exclusions[TURBINE + 'downtime_kwh'].values
-    curtailed = exclusions[TURBINE + 'curtailment_kwh'].values
+    exclusions = job.read_channels(job.device,
+                                       (TURBINE_CHANNEL_PREFIX + 'downtime_kwh', TURBINE_CHANNEL_PREFIX + 'curtailment_kwh'))
+    downtime = exclusions[TURBINE_CHANNEL_PREFIX + 'downtime_kwh'].values
+    curtailed = exclusions[TURBINE_CHANNEL_PREFIX + 'curtailment_kwh'].values
     comparable = [value if stopped == limited == 0 else None
                   for value, stopped, limited in zip(power, downtime, curtailed)]
     yield sustained_output(comparable, wind)
@@ -60,10 +61,10 @@ def output(job: Calculation) -> Iterator[Observation]:
             yield Observation(key, None, 'Не нашлось полных пар в двух половинах периода.')
             continue
         before, after = zip(*pairs)
-        first = fsum(energy[index] for index in before)
-        last = fsum(energy[index] for index in after)
+        first_half_kwh = fsum(energy[index] for index in before)
+        second_half_kwh = fsum(energy[index] for index in after)
 
-        def indicator(indices: tuple[int, ...]) -> float:
+        def half_period_indicator(indices: tuple[int, ...]) -> float:
             """Вычислить показатель для одной половины периода на парных метках.
 
             Args:
@@ -76,13 +77,13 @@ def output(job: Calculation) -> Iterator[Observation]:
                 return fsum(values[index] for index in indices) / len(indices)
             return sum(values[index] <= 0 for index in indices)
 
-        initial, final = indicator(before), indicator(after)
-        change = initial - final if key == 'OUTPUT_WIND' else final - initial
+        first_indicator, second_indicator = half_period_indicator(before), half_period_indicator(after)
+        change = first_indicator - second_indicator if key == 'OUTPUT_WIND' else second_indicator - first_indicator
         label = 'Средний ветер' if key == 'OUTPUT_WIND' else 'Без генерации'
-        yield Observation(key, (first - last, change),
+        yield Observation(key, (first_half_kwh - second_half_kwh, change),
                           f'Первая и вторая половины, пар меток {len(pairs)} из {half}. '
-                          f'Отдача {first:.2f} → {last:.2f} кВт·ч. '
-                          f'{label} {initial:g} → {final:g} {unit}.',
+                          f'Отдача {first_half_kwh:.2f} → {second_half_kwh:.2f} кВт·ч. '
+                          f'{label} {first_indicator:g} → {second_indicator:g} {unit}.',
                           len(pairs), ('observed_mwh',))
 
 
@@ -119,7 +120,7 @@ def sustained_output(power: list[float | None], wind: list[float | None]) -> Obs
                        f'Сравнено пар — {sum(counts)}.', sum(counts), ('observed_mwh',))
 
 
-def priorities(job: Calculation) -> Iterator[Observation]:
+def check_priority_ranking(job: GoalCalculation) -> Iterator[Observation]:
     """Проверить два независимых основания рейтинга парка.
 
     Args:
@@ -156,7 +157,7 @@ def priorities(job: Calculation) -> Iterator[Observation]:
                       ('leader_group_kwh', 'common_rank', 'common_kwh', 'common'))
 
 
-def timeline(job: Calculation) -> Iterator[Observation]:
+def check_event_sequences(job: GoalCalculation) -> Iterator[Observation]:
     """Искать одинаковые соседние пары перед Stop без произвольного порядка равных меток.
 
     Args:
@@ -165,7 +166,7 @@ def timeline(job: Calculation) -> Iterator[Observation]:
     Yields:
         Наблюдения по версиям с основанием, размером выборки и результатом сравнения.
     """
-    events = [event for event, _ in job.data.journal(job.scope) if event.start >= job.period.start]
+    events = [event for event, _ in job.data.read_journal(job.scope) if event.start >= job.period.start]
     if job.outputs['open_stops']:
         count = job.outputs['open_stops'][0].value
         yield Observation('OPEN', count, f'Остановок без окончания — {count}.',
@@ -205,7 +206,7 @@ def timeline(job: Calculation) -> Iterator[Observation]:
         yield Observation('SEQUENCE', None, 'Нет однозначно упорядоченных пар перед Stop.')
 
 
-def stops(job: Calculation) -> Iterator[Observation]:
+def check_stop_evidence(job: GoalCalculation) -> Iterator[Observation]:
     """Сопоставить типы закрытых остановок и генерацию внутри объединённых интервалов.
 
     Args:
@@ -225,11 +226,12 @@ def stops(job: Calculation) -> Iterator[Observation]:
     yield Observation('STOP_REPEAT', frequent.value,
                       f'{frequent.context}. Раздельных эпизодов — {frequent.value}.',
                       len(types), ('type_stops',))
-    events = (event for event, _ in job.data.journal(job.scope) if event.device == job.device)
+    events = (event for event, _ in job.data.read_journal(job.scope) if event.device == job.device)
     spans = merge_stops(events, job.period)
-    channels = job.read(job.device, (TURBINE + 'power_kw', TURBINE + 'wind_speed_ms'))
-    power = channels[TURBINE + 'power_kw'].values
-    wind = channels[TURBINE + 'wind_speed_ms'].values
+    channels = job.read_channels(job.device,
+                                     (TURBINE_CHANNEL_PREFIX + 'power_kw', TURBINE_CHANNEL_PREFIX + 'wind_speed_ms'))
+    power = channels[TURBINE_CHANNEL_PREFIX + 'power_kw'].values
+    wind = channels[TURBINE_CHANNEL_PREFIX + 'wind_speed_ms'].values
     drops = []
     positive = usable = inside = 0
     first = None
@@ -274,7 +276,7 @@ def stops(job: Calculation) -> Iterator[Observation]:
                       ('union_seconds',))
 
 
-def communication(job: Calculation) -> Iterator[Observation]:
+def check_communication_groups(job: GoalCalculation) -> Iterator[Observation]:
     """Сравнить только группы, отобранные LINK.01.
 
     Args:
@@ -299,7 +301,7 @@ def communication(job: Calculation) -> Iterator[Observation]:
                       count, ('group_count', 'spread'))
 
 
-def repeats(job: Calculation) -> Iterator[Observation]:
+def check_stop_frequency(job: GoalCalculation) -> Iterator[Observation]:
     """Различать серию внутри периода и увеличение частоты между периодами.
 
     Args:
@@ -323,7 +325,7 @@ def repeats(job: Calculation) -> Iterator[Observation]:
                       2, ('previous_total', 'total_starts'))
 
 
-def temperature(job: Calculation) -> Iterator[Observation]:
+def check_heating_conditions(job: GoalCalculation) -> Iterator[Observation]:
     """Сравнить нагрузку и температуру на входе с полным часом перед каждой серией.
 
     Args:
@@ -341,13 +343,13 @@ def temperature(job: Calculation) -> Iterator[Observation]:
                                   slots=('episode_count',), skip=True)
         return
     keys = ('power_kw', 'oil_inlet_c', 'oil_c', 'rotor_rpm')
-    channels = job.read(job.device, tuple(TURBINE + key for key in keys))
+    channels = job.read_channels(job.device, tuple(TURBINE_CHANNEL_PREFIX + key for key in keys))
     for episode in episodes:
         start = (episode[0] - job.period.start) // STEP
         period = Period(episode[0], episode[-1] + STEP)
         length = 3600 // int(STEP.total_seconds())
         if start >= length:
-            gaps = channels[TURBINE + 'oil_c'].values[start - length:start].count(None)
+            gaps = channels[TURBINE_CHANNEL_PREFIX + 'oil_c'].values[start - length:start].count(None)
             yield Observation('HOT_GAP', gaps, f'Пропущено меток за час — {gaps} из {length}.',
                               length, ('episode_minutes',), period)
         else:
@@ -355,7 +357,7 @@ def temperature(job: Calculation) -> Iterator[Observation]:
                               period=period)
         for key, slot, unit in [('HOT_LOAD', 'power_kw', 'кВт'), ('HOT_INLET', 'oil_inlet_c', '°C'),
                                 ('HOT_ROTOR', 'rotor_rpm', 'об/мин')]:
-            values = channels[TURBINE + slot].values
+            values = channels[TURBINE_CHANNEL_PREFIX + slot].values
             before = values[max(0, start - length):start]
             during = values[start:start + len(episode)]
             if len(before) < length or None in before or None in during:
@@ -368,7 +370,7 @@ def temperature(job: Calculation) -> Iterator[Observation]:
                               ('episode_minutes',), period)
 
 
-def balance(job: Calculation) -> Iterator[Observation]:
+def check_balance_alignment(job: GoalCalculation) -> Iterator[Observation]:
     """Проверить сдвиг на ±1 метку на одном и том же наборе троек, не менять баланс.
 
     Args:
@@ -389,7 +391,7 @@ def balance(job: Calculation) -> Iterator[Observation]:
         return
     meter = next(key for key, props in job.data.assets.items() if props.get('kind') == 'meter')
     measured = job.data.series[Scope(meter, job.period), 'meter_measurements.export_kwh'].values
-    exports = [job.data.series[Scope(device, job.period), TURBINE + 'export_kwh'].values
+    exports = [job.data.series[Scope(device, job.period), TURBINE_CHANNEL_PREFIX + 'export_kwh'].values
                for device in job.data.turbines]
     errors = [0.0, 0.0, 0.0]
     count = 0
@@ -460,7 +462,7 @@ def wind_pair(first: list[float | None], second: list[float | None],
                           f'в течение {longest * 10} мин.', transitions, ('present',))
 
 
-def coverage(job: Calculation) -> Iterator[Observation]:
+def check_channel_gaps(job: GoalCalculation) -> Iterator[Observation]:
     """Разделить отсутствие источника, изолированные и общие пропуски на одном устройстве.
 
     Args:
@@ -471,12 +473,12 @@ def coverage(job: Calculation) -> Iterator[Observation]:
     """
     if not job.channels:
         return
-    channels = job.read(job.device, job.channels)
+    channels = job.read_channels(job.device, job.channels)
     sensors = WIND_PAIR_CHANNELS
     if all(key in channels for key in sensors):
         yield from wind_pair(*(channels[key].values for key in sensors))
     unloaded = isolated = common = comparable = 0
-    for row in zip(*(channel.qualities() for channel in channels.values())):
+    for row in zip(*(channel.iter_qualities() for channel in channels.values())):
         unloaded += int(Quality.NOT_LOADED in row)
         available = len(row) - row.count(Quality.NOT_LOADED)
         if available < 2:
@@ -495,14 +497,14 @@ def coverage(job: Calculation) -> Iterator[Observation]:
                           comparable, ('present',))
 
 
-CHECKS = {
-    'monthly_energy': output, 'priorities': priorities, 'timeline': timeline,
-    'stops': stops, 'communication': communication, 'repeats': repeats,
-    'temperature': temperature, 'balance': balance, 'coverage': coverage,
+SCENARIO_CHECKS = {
+    'monthly_energy': check_output_change, 'priorities': check_priority_ranking, 'timeline': check_event_sequences,
+    'stops': check_stop_evidence, 'communication': check_communication_groups, 'repeats': check_stop_frequency,
+    'temperature': check_heating_conditions, 'balance': check_balance_alignment, 'coverage': check_channel_gaps,
 }
 
 
-def review_scenario(job: Calculation, hypotheses: tuple[Hypothesis, ...]) -> tuple[Verification, ...]:
+def review_scenario(job: GoalCalculation, hypotheses: tuple[Hypothesis, ...]) -> tuple[Verification, ...]:
     """Связать результаты проверки с определениями БЗ и сохранёнными основаниями.
 
     Args:
@@ -513,9 +515,9 @@ def review_scenario(job: Calculation, hypotheses: tuple[Hypothesis, ...]) -> tup
         Оценки версий со ссылками на сохранённые решения.
     """
     definitions = {item.id: item for item in hypotheses}
-    observations = list(CHECKS[job.plan.operation](job))
+    observations = list(SCENARIO_CHECKS[job.plan.operation](job))
     if job.plan.operation == 'stops' and job.outputs['intervals']:
-        closed = [event for event, _ in job.data.journal(job.scope)
+        closed = [event for event, _ in job.data.read_journal(job.scope)
                   if event.status == 'Stop' and event.end and event.end > event.start
                   and event.end > job.period.start and event.start < job.period.end]
         for item in hypotheses:
@@ -559,7 +561,7 @@ def review_scenario(job: Calculation, hypotheses: tuple[Hypothesis, ...]) -> tup
         inputs = [fact for slot in row.slots for fact in job.outputs[slot]
                   if row.period is None or fact.scope == scope]
         if row.sample:
-            inputs.append(job.metric('review_sample', row.sample, 'count', scope=scope,
+            inputs.append(job.make_metric('review_sample', row.sample, 'count', scope=scope,
                                      context=item.id))
         rule = Rule(item.id, str(item.version), job.check.goal, (),
                     (Property('bound', bound, item.comparison_unit, source),), source)

@@ -93,13 +93,13 @@ def turbine_query(metrics: Sequence[Metric]) -> Select:
     if start >= end:
         raise ContractError('Период должен иметь положительную длительность')
     table_name = metrics[0].key.partition('.')[0]
-    if metrics[0].key not in _channels():
+    if metrics[0].key not in _channel_metadata():
         raise ContractError('Неизвестный канал')
     measurements = _measurement_table(table_name)
     for metric in metrics:
         if metric.scope != scope or metric.step_seconds != 600:
             raise ContractError('Пакет требует общей области и шага 600 секунд')
-        if metric.key not in _channels() or not metric.key.startswith(table_name + '.'):
+        if metric.key not in _channel_metadata() or not metric.key.startswith(table_name + '.'):
             raise ContractError(f'Несовместимое измерение {metric.key}')
     keys = dict.fromkeys(metric.key for metric in metrics)
     columns = measurements.c
@@ -163,7 +163,7 @@ def read_assets(connection: Connection) -> tuple[Frame, ...]:
 
 
 @cache
-def _channels() -> dict[str, tuple[str, str | None]]:
+def _channel_metadata() -> dict[str, tuple[str, str | None]]:
     """Связать каналы турбин, счётчика и PMU с картами импорта и единицами CSV."""
     channels = {}
     for group in ('turbine', 'turbine_equipment', 'turbine_potential', 'meter', 'pmu'):
@@ -179,12 +179,12 @@ def _measurement_table(table_name: str) -> TableClause:
     return table(
         table_name, column('device_id', String),
         column('measured_at', DateTime(timezone=True)),
-        *(column(key.split('.')[1], Float) for key in _channels()
+        *(column(key.split('.')[1], Float) for key in _channel_metadata()
           if key.startswith(table_name + '.')),
     )
 
 
-def _scada_archives(connection: Connection) -> dict[str, tuple[int, str]]:
+def _read_scada_archives(connection: Connection) -> dict[str, tuple[int, str]]:
     """Прочитать загруженные годовые архивы SCADA: файл → (год, контрольная сумма)."""
     cache = connection.get_execution_options().get('archive_cache', {})
     if 'scada' in cache:
@@ -208,10 +208,10 @@ def _scada_archives(connection: Connection) -> dict[str, tuple[int, str]]:
 
 def imported_years(connection: Connection) -> tuple[int, ...]:
     """Вернуть годы загруженных архивов SCADA в хронологическом порядке."""
-    return tuple(sorted({year for year, _ in _scada_archives(connection).values()}))
+    return tuple(sorted({year for year, _ in _read_scada_archives(connection).values()}))
 
 
-def _finished_imports(connection: Connection) -> dict[str, set[str]]:
+def _read_completed_imports(connection: Connection) -> dict[str, set[str]]:
     """Прочитать архивы с отметкой об окончании импорта для групп полей."""
     cache = connection.get_execution_options().get('archive_cache', {})
     if 'finished' in cache:
@@ -223,7 +223,7 @@ def _finished_imports(connection: Connection) -> dict[str, set[str]]:
     return cache['finished']
 
 
-def _archive_sources(
+def _map_channel_sources(
     archives: Mapping[str, tuple[int, str]], finished: Mapping[str, set[str]],
     keys: Sequence[str], object_id: str,
 ) -> dict[str, dict[int, Source]]:
@@ -243,7 +243,7 @@ def _archive_sources(
     """
     sources: dict[str, dict[int, Source]] = {}
     for key in keys:
-        group = _channels()[key][0]
+        group = _channel_metadata()[key][0]
         sources[key] = {
             year: Source(file_name, checksum, f'{key}#{object_id}')
             for file_name, (year, checksum) in archives.items()
@@ -273,7 +273,7 @@ def read_events(connection: Connection, scope: Scope) -> tuple[tuple[Event, Sour
         ORDER BY started_at, source_file, source_row
     """)
     archives = {year: Source(name, checksum, 'imports')
-                for name, (year, checksum) in _scada_archives(connection).items()}
+                for name, (year, checksum) in _read_scada_archives(connection).items()}
     rows = connection.execute(query, {
         'device': scope.object_id, 'start': scope.period.start, 'end': scope.period.end,
     })
@@ -294,7 +294,7 @@ def read_events(connection: Connection, scope: Scope) -> tuple[tuple[Event, Sour
     return tuple(events)
 
 
-def _instrument_period(connection: Connection, scope: Scope, key: str) -> Period | None:
+def _loaded_instrument_period(connection: Connection, scope: Scope, key: str) -> Period | None:
     """Ограничить источник прибора фактическими метками в текущем снимке.
 
     Args:
@@ -305,7 +305,7 @@ def _instrument_period(connection: Connection, scope: Scope, key: str) -> Period
     Returns:
         Границы загруженных измерений прибора или None при отсутствии.
     """
-    group = _channels()[key][0]
+    group = _channel_metadata()[key][0]
     if group not in ('meter', 'pmu'):
         return None
 
@@ -354,7 +354,7 @@ def window_facts(
     full, empty = Coverage(1, 1, 1), Coverage(1, 0, 0)
     facts = []
     for offset, key in enumerate(keys, start=2):
-        unit = _channels()[key][1]
+        unit = _channel_metadata()[key][1]
         for index, window in enumerate(windows):
             moment = window.period.start
             origin = sources[key].get(moment.year)
@@ -399,13 +399,13 @@ def read_facts(connection: Connection, metrics: tuple[Metric, ...]) -> tuple[Fac
     keys = tuple(dict.fromkeys(metric.key for metric in metrics))
     scope = metrics[0].scope
     rows = connection.execute(query).all()
-    sources = _archive_sources(
-        _scada_archives(connection), _finished_imports(connection), keys, scope.object_id,
+    sources = _map_channel_sources(
+        _read_scada_archives(connection), _read_completed_imports(connection), keys, scope.object_id,
     )
     instruments = connection.get_execution_options().get('archive_cache', {}).get('instruments', {})
-    loaded = _instrument_period(connection, scope, keys[0])
+    loaded = _loaded_instrument_period(connection, scope, keys[0])
     for key in keys:
-        group, _ = _channels()[key]
+        group, _ = _channel_metadata()[key]
         if group in ('meter', 'pmu'):
             sources[key] = {}
             if loaded and group in instruments:
@@ -508,16 +508,16 @@ def read_series(connection: Connection, scope: Scope, keys: Sequence[str]) -> tu
     Raises:
         ContractError: неизвестный канал.
     """
-    if any(key not in _channels() for key in keys):
+    if any(key not in _channel_metadata() for key in keys):
         raise ContractError('Неизвестный канал')
     step = series_step(scope.period)
-    sources = _archive_sources(
-        _scada_archives(connection), _finished_imports(connection), keys, scope.object_id,
+    sources = _map_channel_sources(
+        _read_scada_archives(connection), _read_completed_imports(connection), keys, scope.object_id,
     )
     instruments = connection.get_execution_options().get('archive_cache', {}).get('instruments', {})
     result = []
     for key in keys:
-        group, unit = _channels()[key]
+        group, unit = _channel_metadata()[key]
         table_name, _, name = key.partition('.')
         measurements = _measurement_table(table_name)
         value = measurements.c[name]
@@ -535,7 +535,7 @@ def read_series(connection: Connection, scope: Scope, keys: Sequence[str]) -> tu
         # ROLLUP возвращает итог по исходным измерениям с пустой меткой.
         summary = SeriesSummary(*rows.pop(None))
         years = set(sources[key])
-        loaded = _instrument_period(connection, scope, key)
+        loaded = _loaded_instrument_period(connection, scope, key)
         if group in ('meter', 'pmu'):
             years = set(range(loaded.start.year, loaded.end.year + 1)) if loaded and group in instruments else set()
         result.append(Series(
@@ -545,7 +545,7 @@ def read_series(connection: Connection, scope: Scope, keys: Sequence[str]) -> tu
     return tuple(result)
 
 
-def _connect() -> psycopg.Connection:
+def _connect_postgres() -> psycopg.Connection:
     """Подключиться по настройкам .env, не раскрывая их в тексте ошибки.
 
     Raises:
@@ -563,7 +563,7 @@ def worker_database() -> Engine:
     Подключение открывается при первом запросе. Недоступная БД даёт
     StorageError в read_snapshot, а проверка перед выдачей заменяет оборванные соединения.
     """
-    return create_engine('postgresql+psycopg://', creator=_connect, pool_pre_ping=True)
+    return create_engine('postgresql+psycopg://', creator=_connect_postgres, pool_pre_ping=True)
 
 
 def read_journal(engine: Engine, devices: tuple[str, ...], period: Period,

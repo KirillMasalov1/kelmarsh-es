@@ -165,14 +165,14 @@ class Catalog:
         """
         farm = self.frame(self.incoming('Farm', 'INSTANCE_OF')[0].subject)
         titles = dict(self.bundle.schema.titles)
-        options = [Asset(farm.id, _title(farm, 'name'), None, self.classes(farm.id)[0],
+        options = [Asset(farm.id, _frame_title(farm, 'name'), None, self.classes(farm.id)[0],
                          scada_years=self.scada_years)]
         for frame in self.assets:
             parent = self.relations(frame.id, 'PART_OF')[0].target
             class_id = self.classes(frame.id)[0]
-            title = _title(frame, 'title')
+            title = _frame_title(frame, 'title')
             if class_id in titles:
-                position = _title(frame, 'position')
+                position = _frame_title(frame, 'position')
                 title = titles[class_id] + ('' if position == frame.id else f' {position}')
             passport = None
             if 'Turbine' in self.classes(frame.id):
@@ -268,12 +268,12 @@ class Catalog:
         )
 
 
-def _title(frame: Frame, key: str) -> str:
+def _frame_title(frame: Frame, key: str) -> str:
     """Взять отображаемое название из паспорта или вернуть ID фрейма."""
     return next((str(prop.value) for prop in frame.properties if prop.key == key), frame.id)
 
 
-def _check_properties(device: Frame, chain: tuple[str, ...], schema: Schema,
+def _validate_passport_properties(device: Frame, chain: tuple[str, ...], schema: Schema,
                       slots: dict[tuple[str, str], Slot]) -> None:
     """Сверить паспорт устройства с объявленными статическими слотами.
 
@@ -315,7 +315,7 @@ def _is_iso_date(value: str) -> bool:
         return False
 
 
-def _device_class(device: Frame, schema: Schema) -> tuple[str, Model | None, Property]:
+def _resolve_device_class(device: Frame, schema: Schema) -> tuple[str, Model | None, Property]:
     """Выбрать класс по виду устройства, а при известной модели по изготовителю и модели.
 
     Args:
@@ -391,7 +391,7 @@ def build_catalog(
             chain.append(parents[chain[-1]])
         return tuple(chain)
 
-    def characterize(owner_id: str, class_id: str, bound: tuple[Slot, ...]) -> list[Relation]:
+    def bind_channel_relations(owner_id: str, class_id: str, bound: tuple[Slot, ...]) -> list[Relation]:
         """Связать владельца с каналами слотов его классов и привязок позиции.
 
         Args:
@@ -416,12 +416,12 @@ def build_catalog(
     instances: list[Frame] = []
     links: list[Relation] = []
     for device in assets:
-        class_id, model, evidence = _device_class(device, schema)
-        _check_properties(device, ancestors(class_id), schema, slots)
+        class_id, model, evidence = _resolve_device_class(device, schema)
+        _validate_passport_properties(device, ancestors(class_id), schema, slots)
         instances.append(device)
         links += [Relation(device.id, 'INSTANCE_OF', class_id, evidence.source),
                   Relation(device.id, 'PART_OF', farms[0], evidence.source),
-                  *characterize(device.id, class_id, ())]
+                  *bind_channel_relations(device.id, class_id, ())]
         for part in model.parts if model else ():
             node = f'{device.id}/{part.path}'
             owner = f'{device.id}/{part.owner_path}' if part.owner_path else device.id
@@ -432,7 +432,7 @@ def build_catalog(
             instances.append(Frame(node, 'instance', part.bindings, position))
             links += [Relation(node, 'INSTANCE_OF', part.class_id, origin),
                       Relation(node, 'PART_OF', owner, origin),
-                      *characterize(node, part.class_id, part.bindings)]
+                      *bind_channel_relations(node, part.class_id, part.bindings)]
         links += [Relation(f'{device.id}/{edge.subject}', edge.predicate,
                            f'{device.id}/{edge.target}', edge.source)
                   for edge in (model.links if model else ())]

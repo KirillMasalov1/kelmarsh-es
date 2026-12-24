@@ -97,17 +97,17 @@ def percent(share: float, digits: int = 0) -> str:
     return text + '\u00a0%'
 
 
-def turbine(device: str) -> str:
+def format_turbine_name(device: str) -> str:
     """Назвать машину по идентификатору каталога."""
     return f'турбина {device}' if device.isdigit() else device
 
 
-def title(text: str) -> str:
+def capitalize_first_letter(text: str) -> str:
     """Начать строку с заглавной буквы, не меняя остальные."""
     return text[:1].upper() + text[1:]
 
 
-def _compared(delta: float) -> str:
+def _format_power_difference(delta: float) -> str:
     """Назвать разницу мощностей словом вместо знака."""
     if delta == 0:
         return 'мощность совпадает'
@@ -115,12 +115,12 @@ def _compared(delta: float) -> str:
 
 
 
-def _owner(device: str, *, lower: bool = False) -> str:
+def _format_owner_prefix(device: str, *, lower: bool = False) -> str:
     """Подписать строку именем машины для отчёта по парку."""
     if not device:
         return ''
-    name = turbine(device)
-    return (name.lower() if lower else title(name)) + ': '
+    name = format_turbine_name(device)
+    return (name.lower() if lower else capitalize_first_letter(name)) + ': '
 
 
 def _format_value(value: AnswerValue, goal: str, templates: Mapping[str, str]) -> Scalar:
@@ -156,20 +156,20 @@ def _format_value(value: AnswerValue, goal: str, templates: Mapping[str, str]) -
             return STATUSES.get(status, status)
         case 'loss_group':
             group, = arguments
-            return title(LOSS_GROUPS[group])
+            return capitalize_first_letter(LOSS_GROUPS[group])
         case 'verification_unit':
             unit, = arguments
             return VERIFICATION_UNITS[unit]
         case 'owner_lower':
-            return _owner(*arguments, lower=True)
+            return _format_owner_prefix(*arguments, lower=True)
         case _:
             return _FORMATTERS[value.style](*arguments)
 
 
 _FORMATTERS = {
     'number': number, 'energy': energy, 'duration': duration, 'percent': percent,
-    'plural': plural, 'moment': moment, 'turbine': turbine, 'title': title,
-    'owner': _owner, 'compared': _compared,
+    'plural': plural, 'moment': moment, 'turbine': format_turbine_name, 'title': capitalize_first_letter,
+    'owner': _format_owner_prefix, 'compared': _format_power_difference,
 }
 
 

@@ -13,7 +13,7 @@ from .evaluator import RuleEvaluator
 ROUTING = Source('Kelmarsh ES', '1', 'knowledge/goals/execution.yaml')
 
 
-class Status(StrEnum):
+class CheckStatus(StrEnum):
     """Состояние одного вопроса, отличное от исхода отдельного правила."""
 
     PENDING = 'pending'
@@ -27,7 +27,7 @@ class Status(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class Task:
+class CheckTask:
     """Ключ повторного использования, включая проекцию исходных каналов."""
 
     check: Check
@@ -35,7 +35,7 @@ class Task:
 
 
 @dataclass(slots=True)
-class Result:
+class CheckResult:
     """Накопленные результаты и запросы уточнений одной проверки."""
 
     available: set[str] = field(default_factory=set)
@@ -64,11 +64,11 @@ class WorkingMemory:
     def __init__(self, catalog: Catalog) -> None:
         """Создать пустые индексы для одной экспертизы."""
         self.catalog = catalog
-        self.review_rules = {item.verification for item in catalog.bundle.hypotheses
+        self.review_rule_decisions = {item.verification for item in catalog.bundle.hypotheses
                              if item.verification and '.' in item.verification}
-        self.states: dict[Task, Status] = {}
-        self.results: dict[Task, Result] = {}
-        self.current = Result()
+        self.states: dict[CheckTask, CheckStatus] = {}
+        self.results: dict[CheckTask, CheckResult] = {}
+        self.current = CheckResult()
 
         self.evaluator = RuleEvaluator()
         self.facts: dict[str, Fact] = {}
@@ -180,7 +180,7 @@ class WorkingMemory:
                     pending_producers.append(decision)
                 continue
             if not (evaluation.facts or evaluation.findings or evaluation.testimony
-                    or decision.outcome == 'conflict' or rule.id in self.review_rules):
+                    or decision.outcome == 'conflict' or rule.id in self.review_rule_decisions):
                 continue
 
             self.decisions.extend(pending_producers)

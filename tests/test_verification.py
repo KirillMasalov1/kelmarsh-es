@@ -11,7 +11,7 @@ from backend.domain import Check, Fact, Metric, Period, Scope, Source
 from backend.engine import infer
 from backend.features import STEP
 from backend.postgres_facts import window_facts
-from backend.verification import OperatingPoint, judge, limit_signs, stop_signs
+from backend.verification import OperatingPoint, match_hypothesis_criterion, limit_signs, stop_signs
 from test_catalog import bundle, turbine
 
 START = datetime(2022, 1, 1, tzinfo=UTC)
@@ -26,20 +26,27 @@ class VerificationTests(unittest.TestCase):
         point = OperatingPoint(100, 120, 100, 12, 1, 0, 'outside', False)
         for actual, status in [(94, 'against'), (95, 'supported'), (105, 'supported'),
                                (106, 'conflict'), (None, 'insufficient')]:
-            self.assertEqual(judge(version, limit_signs(replace(point, power=actual), 0.05))[0], status)
-        self.assertEqual(judge(version, limit_signs(replace(point, stop='closed'), 0.05))[0], 'unchecked')
-        self.assertEqual(judge(version, limit_signs(replace(point, setpoint=None), 0.05))[0], 'insufficient')
-        self.assertEqual(judge(version, limit_signs(replace(point, setpoint=120), 0.05))[0], 'conflict')
-        self.assertEqual(judge(version, limit_signs(replace(point, setpoint=120, curtailed=0), 0.05))[0], 'refuted')
-        self.assertEqual(judge(version, limit_signs(replace(point, curtailed=None), 0.05))[0], 'insufficient')
+            self.assertEqual(
+                match_hypothesis_criterion(version, limit_signs(replace(point, power=actual), 0.05))[0], status)
+        self.assertEqual(
+            match_hypothesis_criterion(version, limit_signs(replace(point, stop='closed'), 0.05))[0], 'unchecked')
+        self.assertEqual(
+            match_hypothesis_criterion(version, limit_signs(replace(point, setpoint=None), 0.05))[0], 'insufficient')
+        self.assertEqual(
+            match_hypothesis_criterion(version, limit_signs(replace(point, setpoint=120), 0.05))[0], 'conflict')
+        self.assertEqual(
+            match_hypothesis_criterion(version, limit_signs(replace(point, setpoint=120, curtailed=0), 0.05))[0], 'refuted')
+        self.assertEqual(
+            match_hypothesis_criterion(version, limit_signs(replace(point, curtailed=None), 0.05))[0], 'insufficient')
 
     def test_stop(self) -> None:
         version = next(item for item in bundle().hypotheses if item.id == 'H_STOP')
         point = OperatingPoint(0, 100, 100, 0, 0, 10, 'aligned', False)
-        self.assertEqual(judge(version, stop_signs(point))[0], 'confirmed')
-        self.assertEqual(judge(version, stop_signs(replace(point, rotor=None)))[0], 'supported')
-        self.assertEqual(judge(version, stop_signs(replace(point, stop='edge')))[0], 'insufficient')
-        self.assertEqual(judge(version, stop_signs(replace(point, power=10)))[0], 'conflict')
+        self.assertEqual(match_hypothesis_criterion(version, stop_signs(point))[0], 'confirmed')
+        self.assertEqual(match_hypothesis_criterion(version, stop_signs(replace(point, rotor=None)))[0], 'supported')
+        self.assertEqual(
+            match_hypothesis_criterion(version, stop_signs(replace(point, stop='edge')))[0], 'insufficient')
+        self.assertEqual(match_hypothesis_criterion(version, stop_signs(replace(point, power=10)))[0], 'conflict')
 
     def test_pressure(self) -> None:
         """Порог снижения строгий, пропуск при нагреве не равен стабильности."""
