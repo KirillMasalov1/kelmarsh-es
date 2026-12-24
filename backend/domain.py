@@ -40,6 +40,7 @@ class Request:
     scope: Scope
     mode: Mode
     goals: tuple[str, ...]
+    workspace: Literal['mechanic', 'analyst'] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +141,17 @@ class Quality(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class WindGroup:
+    """Пара машин, нижняя граница диапазона шириной 1 м/с и объёмы выборок."""
+
+    peer_id: str
+    speed_ms: int
+    observations: int
+    control: int | None
+    eligible: bool
+
+
+@dataclass(frozen=True, slots=True)
 class Fact:
     """Наблюдение, расчёт или выведенный факт с цепочкой оснований."""
 
@@ -153,6 +165,7 @@ class Fact:
     sources: tuple[Source, ...]
     derived_by: str | None
     context: str = ''
+    wind: WindGroup | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +189,7 @@ class Finding:
     kind: Literal['observation', 'hypothesis', 'recommendation', 'limitation']
     text: str
     decision_ids: tuple[str, ...]
+    related_goal: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +212,25 @@ class Evaluation:
 
 
 @dataclass(frozen=True, slots=True)
+class Verification:
+    """Итог одного критерия на группе меток, с первым примером и основанием."""
+
+    hypothesis: str
+    statement: str
+    status: Literal['confirmed', 'supported', 'refuted', 'against', 'conflict',
+                    'insufficient', 'unchecked']
+    count: int
+    example: Scope
+    reason: str
+    measurements: str
+    next_step: str
+    decision_id: str
+    unit: Literal['interval', 'episode', 'comparison', 'period'] = 'interval'
+    role: Literal['diagnostic', 'observation', 'quality'] = 'diagnostic'
+    highlighted: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class Outcome:
     """Итог одного запрошенного вопроса.
 
@@ -213,6 +246,11 @@ class Outcome:
     status: Literal['resolved', 'partial', 'insufficient', 'conflict', 'exhausted']
     cause: Literal['confirmed', 'supported', 'unconfirmed', 'conflict', 'no_deviation', None] = None
     answer: tuple[str, ...] = ()
+    fields: tuple[str, ...] = ()
+    monthly: str | None = None
+    verifications: tuple[Verification, ...] = ()
+    verdict: tuple[str, ...] = ()
+    highlighted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,6 +305,11 @@ class Option:
     id: str
     title: str
     audience: tuple[str, ...] = ()
+    direction: str | None = None
+    question: str | None = None
+    tool: str | None = None
+    companions: tuple[str, ...] = ()
+    overview: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,6 +329,16 @@ class Point:
 
 
 @dataclass(frozen=True, slots=True)
+class SeriesSummary:
+    """Сводка PostgreSQL по исходным значениям за выбранный период."""
+
+    mean: float | None
+    minimum: float | None
+    maximum: float | None
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
 class Series:
     """Ряд одного канала за период с равным шагом, для графиков."""
 
@@ -293,6 +346,30 @@ class Series:
     unit: str | None
     step_seconds: int
     points: tuple[Point, ...]
+    summary: SeriesSummary | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TurbinePassport:
+    """Паспорт турбины из БД. Неизвестные свойства сохраняются как None."""
+
+    manufacturer: str | None = None
+    model: str | None = None
+    commissioned: str | None = None
+    rated_kw: float | None = None
+    height_m: float | None = None
+    diameter_m: float | None = None
+    elevation_m: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FleetPower:
+    """Средняя мощность в кВт и число измерений на десятиминутной сетке."""
+
+    device_id: str
+    mean_kw: float | None
+    count: int
+    expected: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,6 +383,8 @@ class Asset:
     title: str
     parent: str | None
     class_id: str
+    passport: TurbinePassport | None = None
+    scada_years: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,3 +403,23 @@ class TaskStatus:
     status: Literal['pending', 'running', 'completed', 'failed']
     report: Report | None = None
     error: Problem | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class JournalEntry:
+    """Исходные границы и содержание одной записи журнала устройства."""
+
+    device: str
+    start: datetime
+    end: datetime | None
+    status: str | None
+    code: str | None
+    message: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class JournalPage:
+    """Страница упорядоченных событий и признак наличия следующей страницы."""
+
+    entries: tuple[JournalEntry, ...]
+    more: bool

@@ -1,6 +1,11 @@
 # Наличие данных для ответа и доказательство причины проверяются раздельно.
 F01: {required: [F01.observed_mwh]}
-F02: {required: [F02.balance_kwh], explanation: true}
+F02:
+  required: [F02.balance_kwh]
+  explanation: true
+  confirmations: {}
+  limitations:
+    no_evidence: Сопоставьте интервалы недовыработки с режимом работы и журналом событий.
 F03: {required: [F03.rank_changes, F03.shared_leaders]}
 F04:
   required: [F04.records]
@@ -11,7 +16,9 @@ F06: {required: [F06.group_count]}
 F07:
   required: [F07.deficit_kw]
   explanation: true
+  confirmations: {}
   limitations:
+    no_evidence: Проверьте режим работы, ветер и журнал на метках отклонений.
     always: Отставание посчитано от модельной мощности, заметным считается провал больше 10 % номинала. Причину и достаточность ветра оно не доказывает.
 F08: {required: [F08.repeated_types]}
 F09:
@@ -30,5 +37,6 @@ F13:
     zero.common: Нет ни одного интервала, где есть показания счётчика и всех турбин.
 F14:
   required: [F14.present, F14.expected]
+  without_channels: [F14.journal_records]
   limitations:
     channel.turbine_measurements.lost_kwh: ограничена сумма Total

@@ -1,9 +1,13 @@
-import type { Asset, Option, Problem, Report, Request, Scope, Series, TaskStatus } from './messages';
+import type { Asset, FleetPower, JournalPage, Period, Option, Problem, Report, Request, Scope, Series, TaskStatus } from './messages';
+
+export function isProblem(response: unknown): response is Problem;
 
 /** Ошибки API возвращаются как Problem, транспортные сбои отклоняют Promise. */
 export interface Client {
+  fleetPower(period: Period): Promise<ReadonlyArray<FleetPower> | Problem>;
   objects(): Promise<ReadonlyArray<Asset> | Problem>;
   goals(scope: Scope): Promise<ReadonlyArray<Option> | Problem>;
+  journal(scope: Scope, search: string, page: number): Promise<JournalPage | Problem>;
   channels(object_id: string): Promise<ReadonlyArray<Option> | Problem>;
   series(scope: Scope, channels: ReadonlyArray<string>): Promise<ReadonlyArray<Series> | Problem>;
   submit(request: Request): Promise<TaskStatus | Problem>;

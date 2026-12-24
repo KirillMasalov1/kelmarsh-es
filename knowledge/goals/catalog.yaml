@@ -1,4 +1,11 @@
 - id: F01
+  tool: overview
+  question: Как менялась выработка и где возникли потери?
+  companions: [F02]
+  alternatives:
+    - {hypothesis: H_SUSTAINED, priority: 3}
+    - {hypothesis: H_OUTPUT_WIND, priority: 1}
+    - {hypothesis: H_OUTPUT_IDLE, priority: 2}
   title: Выработка и её изменение
   classes: [Farm, Turbine]
   entry: both
@@ -6,6 +13,9 @@
   required: [F14]
   outputs: [observed_energy, coverage, capacity_factor]
 - id: F02
+  question: Чем объясняется недовыработка?
+  companions: [F05, F07]
+  direction: Мощность и выработка
   title: Недовыработка и возможные объяснения
   classes: [Farm, Turbine]
   entry: both
@@ -16,14 +26,27 @@
     - {hypothesis: H_STOP, priority: 10}
     - {hypothesis: H_LIMIT, priority: 20}
     - {hypothesis: H_PERFORMANCE, priority: 30}
+    - {hypothesis: H_WIND, priority: 40}
 - id: F03
+  question: Какие турбины проверить в первую очередь?
+  companions: [F02, F08]
+  direction: Анализ парка
+  alternatives:
+    - {hypothesis: H_RANK, priority: 1}
+    - {hypothesis: H_LEADER, priority: 2}
+    - {hypothesis: H_LEADER_STOP, priority: 3}
   title: Приоритеты проверок парка
   classes: [Farm]
-  entry: targeted
+  entry: both
   audience: [analyst]
-  required: [F02, F06, F08]
+  required: [F02, F08]
   outputs: [energy_priorities, recurrence_priorities]
 - id: F04
+  tool: journal
+  alternatives:
+    - {hypothesis: H_PRECURSOR, priority: 3}
+    - {hypothesis: H_SEQUENCE, priority: 1}
+    - {hypothesis: H_OPEN, priority: 2}
   title: Хронология событий
   classes: [Farm, Turbine]
   entry: both
@@ -31,6 +54,15 @@
   required: [F14]
   outputs: [timeline, open_events]
 - id: F05
+  question: Почему турбина останавливается?
+  companions: [F04, F08]
+  direction: Остановки и связь
+  alternatives:
+    - {hypothesis: H_RECOVERY, priority: 5}
+    - {hypothesis: H_STOP_REPEAT, priority: 1}
+    - {hypothesis: H_STOP_POWER, priority: 2}
+    - {hypothesis: H_ICING, priority: 3}
+    - {hypothesis: H_SERVICE, priority: 4}
   title: Длительность остановок
   classes: [Farm, Turbine]
   entry: both
@@ -38,6 +70,12 @@
   required: [F04]
   outputs: [stop_intervals, duration, unknown_ends]
 - id: F06
+  question: Что известно о разрывах связи?
+  companions: [F14]
+  direction: Остановки и связь
+  alternatives:
+    - {hypothesis: H_LINK_GROUP, priority: 1}
+    - {hypothesis: H_LINK_RECOVERY, priority: 2}
   title: Групповые эпизоды потери связи
   classes: [Farm, Turbine]
   entry: both
@@ -45,7 +83,10 @@
   required: [F04]
   outputs: [affected_devices, recovery_times]
 - id: F07
-  title: Причины низкой мощности при достаточном ветре
+  question: Почему турбина уступает соседним?
+  companions: [F11, F12]
+  direction: Мощность и выработка
+  title: Отставание от модельной мощности
   classes: [Turbine]
   entry: both
   audience: [mechanic]
@@ -56,6 +97,12 @@
     - {hypothesis: H_LIMIT, priority: 20}
     - {hypothesis: H_WIND, priority: 30}
 - id: F08
+  question: Какие сообщения повторяются перед остановками?
+  companions: [F04]
+  direction: Остановки и связь
+  alternatives:
+    - {hypothesis: H_RECURRENCE, priority: 1}
+    - {hypothesis: H_FREQUENCY, priority: 2}
   title: Повторы и изменение частоты сообщений
   classes: [Farm, Turbine]
   entry: both
@@ -63,6 +110,14 @@
   required: [F04]
   outputs: [recurrences, frequency_change]
 - id: F09
+  question: Есть ли признаки проблемы с редуктором?
+  direction: Редуктор
+  alternatives:
+    - {hypothesis: H_HOT_ROTOR, priority: 5}
+    - {hypothesis: H_HOT_LOAD, priority: 1}
+    - {hypothesis: H_HOT_INLET, priority: 2}
+    - {hypothesis: H_HOT_GAP, priority: 3}
+    - {hypothesis: H_LUBRICATION_PRESSURE, priority: 4}
   title: Температурные отклонения редуктора
   classes: [Farm, Turbine, Gearbox, Lubrication]
   entry: both
@@ -70,6 +125,9 @@
   required: [F14]
   outputs: [comparable_hours, temperature_series]
 - id: F10
+  direction: Редуктор
+  alternatives:
+    - {hypothesis: H_PRESSURE, priority: 10}
   title: Сопутствующие признаки нагрева масла
   classes: [Turbine, Gearbox, Lubrication]
   entry: targeted
@@ -77,13 +135,21 @@
   required: [F09]
   outputs: [pressure_change, particle_observations]
 - id: F11
+  question: Как ветер влияет на отставание турбин?
+  companions: [F12]
+  direction: Сравнение при ветре
+  alternatives:
+    - {hypothesis: H_BIN, priority: 1}
   title: Сравнение мощности по диапазонам ветра
   classes: [Farm, Turbine]
-  entry: targeted
+  entry: both
   audience: [analyst]
   required: [F14]
   outputs: [power_bins, sample_sizes]
 - id: F12
+  direction: Сравнение при ветре
+  alternatives:
+    - {hypothesis: H_SECTOR, priority: 10}
   title: Зависимость отставания от направления ветра
   classes: [Farm, Turbine]
   entry: targeted
@@ -91,6 +157,12 @@
   required: [F11]
   outputs: [sector_comparison, controls]
 - id: F13
+  question: Почему расходятся показания турбин и счётчика?
+  companions: [F14]
+  direction: Анализ парка
+  alternatives:
+    - {hypothesis: H_EXPORT_GAPS, priority: 1}
+    - {hypothesis: H_SHIFT, priority: 2}
   title: Сверка отдачи парка с сетевым счётчиком
   classes: [Farm]
   entry: both
@@ -98,6 +170,14 @@
   required: [F14]
   outputs: [common_intervals, energy_difference]
 - id: F14
+  tool: quality
+  alternatives:
+    - {hypothesis: H_WIND_PAIR, priority: 4}
+    - {hypothesis: H_WIND_JUMP, priority: 5}
+    - {hypothesis: H_WIND_FLAT, priority: 6}
+    - {hypothesis: H_ARCHIVE, priority: 1}
+    - {hypothesis: H_CHANNEL, priority: 2}
+    - {hypothesis: H_COMMON_GAP, priority: 3}
   title: Пригодность данных для анализа
   classes: [Farm, Device, Component]
   entry: both

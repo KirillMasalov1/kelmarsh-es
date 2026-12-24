@@ -1,14 +1,14 @@
 """Каталог знаний и доступ к применимым правилам."""
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import date, datetime
 
 from knowledge.definitions import Bundle, Goal, Model, Production, Schema
 
 from .domain import (
     Asset, Check, ContractError, Frame, Mode, Option, Property, Relation, Rule, Scope, Slot,
-    Source,
+    Source, TurbinePassport,
 )
 
 _VALUE_TYPES = {
@@ -29,6 +29,7 @@ class Catalog:
     bundle: Bundle
     assets: tuple[Frame, ...]
     links: tuple[Relation, ...] = ()
+    scada_years: tuple[int, ...] = ()
     _frames: dict[str, Frame] = field(init=False, repr=False, compare=False)
     _outgoing: dict[tuple[str, str], tuple[Relation, ...]] = field(
         init=False, repr=False, compare=False)
@@ -101,19 +102,24 @@ class Catalog:
             chain.append(parents[0].target)
         return tuple(chain)
 
-    def checks(self, scope: Scope, mode: Mode) -> tuple[Check, ...]:
-        """Перечислить доступные начальные проверки для объекта и периода.
+    def checks(
+        self, scope: Scope, mode: Mode, workspace: str | None = None,
+    ) -> tuple[Check, ...]:
+        """Выбрать корни по классу объекта и режиму в порядке каталога.
 
-        Целевой режим допускает цели с входом both и targeted, комплексный
-        только both. Внутренние цели запускаются из следующих проверок.
-        Порядок совпадает с каталогом целей.
+        Без рабочего пространства обзор объединяет оба набора. Для прямого
+        запроса доступны все публичные цели независимо от окна интерфейса.
         """
-        chain = set(self.classes(scope.object_id))
-        entries = {'both'} if mode == Mode.COMPREHENSIVE else {'both', 'targeted'}
-        return tuple(
-            Check(goal.id, scope) for goal in self.bundle.goals
-            if goal.entry in entries and not chain.isdisjoint(goal.classes)
-        )
+        classes = set(self.classes(scope.object_id))
+        checks = []
+        for goal in self.bundle.goals:
+            if goal.entry == 'internal' or classes.isdisjoint(goal.classes):
+                continue
+            if mode == Mode.COMPREHENSIVE:
+                if goal.entry != 'both' or (workspace and workspace not in goal.audience):
+                    continue
+            checks.append(Check(goal.id, scope))
+        return tuple(checks)
 
     def goal(self, goal_id: str) -> Goal:
         """Получить описание цели из общего индекса планировщика и отбора правил."""
@@ -130,7 +136,8 @@ class Catalog:
         """
         farm = self.frame(self.incoming('Farm', 'INSTANCE_OF')[0].subject)
         titles = dict(self.bundle.schema.titles)
-        options = [Asset(farm.id, _title(farm, 'name'), None, self.classes(farm.id)[0])]
+        options = [Asset(farm.id, _title(farm, 'name'), None, self.classes(farm.id)[0],
+                         scada_years=self.scada_years)]
         for frame in self.assets:
             parent = self.relations(frame.id, 'PART_OF')[0].target
             class_id = self.classes(frame.id)[0]
@@ -138,7 +145,13 @@ class Catalog:
             if class_id in titles:
                 position = _title(frame, 'position')
                 title = titles[class_id] + ('' if position == frame.id else f' {position}')
-            options.append(Asset(frame.id, title, parent, class_id))
+            passport = None
+            if 'Turbine' in self.classes(frame.id):
+                properties = {item.key: item.value for item in frame.properties}
+                passport = TurbinePassport(**{
+                    item.name: properties.get(item.name) for item in fields(TurbinePassport)
+                })
+            options.append(Asset(frame.id, title, parent, class_id, passport))
         return tuple(options)
 
     def goals(self, scope: Scope) -> tuple[Option, ...]:
@@ -147,8 +160,13 @@ class Catalog:
         Raises:
             ContractError: объект отсутствует в каталоге.
         """
-        goals = (self.goal(check.goal) for check in self.checks(scope, Mode.TARGETED))
-        return tuple(Option(goal.id, goal.title, goal.audience) for goal in goals)
+        available = {check.goal: self.goal(check.goal)
+                     for check in self.checks(scope, Mode.TARGETED)}
+        return tuple(
+            Option(goal.id, goal.title, goal.audience, goal.direction, goal.question, goal.tool,
+                   tuple(name for name in goal.companions if name in available), goal.entry == 'both')
+            for goal in available.values()
+        )
 
     def measured(self, object_id: str) -> tuple[str, tuple[Option, ...]]:
         """Найти устройство с измерениями и каналы объекта для графиков.
@@ -259,7 +277,9 @@ def _device_class(device: Frame, schema: Schema) -> tuple[str, Model | None, Pro
     return (model.class_id, model, props['model']) if model else (base, None, kind)
 
 
-def build_catalog(bundle: Bundle, assets: tuple[Frame, ...]) -> Catalog:
+def build_catalog(
+    bundle: Bundle, assets: tuple[Frame, ...], scada_years: tuple[int, ...] = (),
+) -> Catalog:
     """Связать паспорта с классами и проверить уникальность ID и привязки слотов.
 
     Для каждого устройства добавляются INSTANCE_OF, PART_OF к парку и
@@ -324,4 +344,4 @@ def build_catalog(bundle: Bundle, assets: tuple[Frame, ...]) -> Catalog:
         links += [Relation(f'{device.id}/{edge.subject}', edge.predicate,
                            f'{device.id}/{edge.target}', edge.source)
                   for edge in (model.links if model else ())]
-    return Catalog(bundle, tuple(instances), tuple(links))
+    return Catalog(bundle, tuple(instances), tuple(links), scada_years)

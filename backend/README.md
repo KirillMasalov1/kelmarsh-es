@@ -1,9 +1,9 @@
 # Backend Kelmarsh ES
 
-Запуск из корня проекта после `make test`
+Запуск из корня проекта после загрузки данных через `make setup`
 
 ```sh
-.venv/bin/uvicorn backend.main:create_app --factory --workers 1
+make run
 ```
 
 Откройте [Swagger UI](http://127.0.0.1:8000/docs). Отправьте Request через
@@ -11,6 +11,8 @@ POST /v1/analyses с уникальным UUID, объектом «1», окно
 10 минут, режимом targeted и целью F02. Проверьте статус через GET
 /v1/analyses/{run_id}. При работающей БД (make setup) ожидается completed с отчётом. Без БД или файла .env
 код будет unavailable. Данные БД при этом не меняются.
+
+Для обзора передайте comprehensive, пустой список goals и workspace со значением mechanic или analyst. Catalog.checks выбирает корневые цели из БЗ. В engine оценки получают отметки для сводки. В explanation готовый состав строк определяет выделение ответа. Отдельной выборки для рекомендаций нет. См. [контракт](../docs/contracts.md).
 
 ## Карта модулей
 
@@ -22,18 +24,22 @@ POST /v1/analyses с уникальным UUID, объектом «1», окно
 | [tasks](tasks.py) | AnalysisQueue хранит статусы, process_request передаёт Request в run_analysis, CatalogCache даёт каталог процессу HTTP. Недоступная БД даёт Problem unavailable | Пул, таймер, ресурсы и каталог работают |
 | [domain](domain.py) | Неизменяемые сообщения между модулями | Типы определены |
 | [postgres_facts](postgres_facts.py) | Engine → снимок. Паспорта → Frame, пакет Metric → Fact по десятиминутным окнам | Каналы турбин, PMU и счётчика, журнал, метаданные на снимок |
+| [postgres_facts](postgres_facts.py) | read_journal выбирает страницу событий по устройствам, периоду и строке поиска | GET /v1/journal |
 | [catalog](catalog.py) | build_catalog объединяет Bundle и паспорта. Catalog разрешает связи, классы, цели и продукции | Работает |
 | [engine](engine.py) | run_analysis связывает план, чтение, вывод и объяснение | Граф F01–F14 |
 | [memory](memory.py) | Task задаёт проверку и набор каналов, WorkingMemory.evaluate применяет продукции, finish собирает Memory | На один запрос |
 | [calculations](calculations.py) | Snapshot.load и journal читают данные, Calculation передаёт входы операциям и сохраняет Fact, validate_operations проверяет реестр | [Операции по целям](../knowledge/goals/execution.yaml) |
 | [losses](losses.py), [features](features.py) | Измерения → расчётные значения | Расчёты используются движком и аудитом |
 | [evaluator](evaluator.py) | Правило, проверка и факты → Evaluation | Исполнение одной продукции работает |
+| [verification](verification.py) | verify сопоставляет измерения с критериями F02/F07, review_rules собирает оценки по решениям правил | Оценки, примеры и следующие действия |
+| [scenario_checks](scenario_checks.py) | review_scenario оценивает наблюдения по критериям сценария | Результаты Verification для отчёта |
 | [explanation](explanation.py) | explain проверяет ссылки и формирует Report | Работает |
-| [answers](answers.py) | compose_answer пересказывает факты вопроса словами для Outcome.answer. Порогов и чтения БД нет | Работает |
+| [answer_data](answer_data.py) | prepare_answer готовит исходные значения для строк отчёта. Считает сводные суммы, подбирает сравнения и связывает повторения с решениями из памяти. AnswerIndex строится один раз на отчёт | Факты и решения завершённой экспертизы |
+| [answers](answers.py) | compose_answer форматирует готовые значения, подставляет их в шаблоны БЗ и собирает Outcome.answer в заданном порядке | Строки из answer_data и шаблоны снимка БЗ |
 
 [Контракты](../docs/contracts.md) · [решение и ограничения](../docs/decisions/011-backend.md) · [API](../frontend/README.md)
 
-## Границы экспертизы #2
+## Границы экспертизы
 
 - plan_checks проверяет выбранные цели. infer разрешает зависимости, приоритеты,
   переход к владельцу узла и разложение парка. Лимит по умолчанию 1024
@@ -75,3 +81,20 @@ WorkingMemory.finish сохраняет подписи и шаблоны. explai
 - RuleEvaluator выдаёт идентификаторы в пределах запуска. Если новый пример
   использует повторно выведенный факт, память сохраняет и создавшее его решение.
   explain проверяет ссылки derived_by до формирования текста.
+
+### Проверка версий
+
+В calculations.stop_alignment отбираются метки отклонений и покрытие Stop
+для F02 и F07. В verification.verify используются те же ряды Snapshot,
+журнал и аналоги. verification.review_rules читает сохранённые решения F10
+и F12. Движок передаёт группы Verification в Outcome. answers.compose_answer
+строит краткий вывод по ним. Проверки в tests/test_verification.py и
+tests/test_engine.py. См. [ADR-018](../docs/decisions/018-verification.md).
+
+Для F11 verification.review_rules читает WIND.01. Для остальных девяти
+вопросов scenario_checks.review_scenario связывает результаты расчёта
+Calculation.outputs и показания того же снимка с гипотезами каталога.
+Движок может дополнить F09 проверкой F10 и F11 проверкой F12.
+answers.compose_verdict формирует вывод по запрошенному вопросу и указывает
+следующий шаг. Примеры есть в tests/test_scenario_checks.py.
+См. [ADR-019](../docs/decisions/019-scenario-verdicts.md).

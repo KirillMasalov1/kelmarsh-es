@@ -45,6 +45,14 @@ class SeriesTests(unittest.TestCase):
                          [Quality.NOT_LOADED, Quality.VALID, Quality.PARTIAL, Quality.MISSING])
         self.assertEqual([point.value for point in points], [None, 0.0, 5.0, None])
 
+    def test_instrument_range(self) -> None:
+        """Пустые окна внутри и за границей импорта имеют разное качество."""
+        period = Period(START, START + 3 * STEP)
+        loaded = Period(START + STEP, START + 2 * STEP)
+        points = series_points(period, STEP, {}, (2022,), loaded)
+        self.assertEqual([point.quality for point in points],
+                         [Quality.NOT_LOADED, Quality.MISSING, Quality.NOT_LOADED])
+
     def test_audience(self) -> None:
         """Каждый вопрос отнесён хотя бы к одной роли."""
         goals = load_bundle().goals

@@ -111,6 +111,41 @@ class EngineTests(unittest.TestCase):
                             and 'критерий' in line for line in report.explanations))
         self.assertFalse(any('Причина подтверждена' in item.text for item in report.findings))
 
+    def test_interval_verification(self) -> None:
+        """На одной машине остановка, конфликт и пропуск остаются разными исходами."""
+        def readings(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            values = {
+                'power_kw': (0, 25, None), 'rotor_rpm': (0, 10, 0),
+                'potential_kw': (100, 100, 100), 'lost_kwh': (10, 10, 10),
+                'downtime_kwh': (10, 10, 10), 'curtailment_kwh': (0, 0, 0),
+                'performance_kwh': (0, 0, 0),
+            }
+            result = []
+            for fact in self.read(metrics):
+                index = (fact.scope.period.start - START) // STEP
+                column = values.get(fact.key.split('.')[-1])
+                value = column[index] if column else fact.value
+                result.append(replace(fact, value=value,
+                                      quality=Quality.VALID if value is not None else Quality.MISSING))
+            return tuple(result)
+
+        event = Event('1', START - STEP, PERIOD.end, 'Stop', None, None)
+        memory = infer(plan_checks(self.request, self.catalog), self.catalog, readings,
+                       events=lambda scope: ((event, SOURCE),))
+        report = explain(Analysis(self.request, (SOURCE,), memory))
+        outcome, = report.outcomes
+        stops = [item for item in outcome.verifications if item.hypothesis == 'H_STOP']
+        self.assertEqual({item.status for item in stops}, {'confirmed', 'conflict', 'insufficient'})
+        self.assertEqual(sum(item.count for item in stops), 3)
+        self.assertEqual(outcome.cause, 'conflict')
+        self.assertEqual(outcome.status, 'conflict')
+        self.assertIn('противоречия', outcome.verdict[0])
+        self.assertTrue(any('1 из 3' in line for line in outcome.verdict))
+        self.assertTrue(outcome.verdict[-1].startswith('Следующий шаг'))
+        self.assertFalse(any('Причина подтверждена' in item.text for item in report.findings))
+        for item in stops:
+            self.assertIn(item.decision_id, {decision.id for decision in report.decisions})
+
     def test_loss_shares(self) -> None:
         """Группы складываются в недовыработку, пилотный вывод требует большинства."""
         memory = infer((Check('F02', self.request.scope),), self.catalog, self.read)
@@ -125,6 +160,58 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(matched, majority)
         self.assertFalse([item for item in memory.findings if 'Основная часть' in item.text
                           and 'Недостаточно' in item.text])
+
+    def test_rotor_confirmation_is_limited_to_interval(self) -> None:
+        """Подтверждённый останов ротора не доказывает причину недовыработки."""
+        def readings(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            columns = {'power_kw': (90, 0, 90), 'rotor_rpm': (10, 0, 10),
+                       'potential_kw': (100, 100, 100), 'lost_kwh': (0, 10, 0),
+                       'downtime_kwh': (0, 10, 0), 'curtailment_kwh': (0, 0, 0),
+                       'performance_kwh': (0, 0, 0)}
+            return tuple(
+                replace(fact,
+                        value=columns[fact.key.partition('.')[2]][(fact.scope.period.start - START) // STEP],
+                        quality=Quality.VALID)
+                if fact.key.partition('.')[2] in columns else fact for fact in self.read(metrics)
+            )
+
+        journal = ((Event('1', START, START + 2 * STEP, 'Stop', None, None), SOURCE),)
+        checks = plan_checks(self.request, self.catalog)
+        memory = infer(checks, self.catalog, readings, events=lambda scope: journal)
+        outcome, = explain(Analysis(self.request, (SOURCE,), memory)).outcomes
+        self.assertTrue(any(item.unit == 'interval' and item.status == 'confirmed'
+                            for item in outcome.verifications))
+        self.assertEqual(outcome.cause, 'supported')
+        self.assertIn('Причина недовыработки за весь период не установлена', outcome.verdict[0])
+
+    def test_attribution_with_overlapping_components(self) -> None:
+        """Противоречивая разбивка не соответствует строгому признаку Stop."""
+        def readings(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            facts = self.read(metrics)
+            return tuple(
+                replace(fact, value=0)
+                if fact.key == 'turbine_measurements.power_kw'
+                and fact.scope.period.start == START + STEP else fact
+                for fact in facts
+            )
+
+        def journal(scope: Scope) -> tuple[tuple[Event, Source], ...]:
+            """Закрытый Stop с требуемым запасом по обеим сторонам метки."""
+            return ((Event('1', START, PERIOD.end, 'Stop', 'long', 'Длинная остановка'),
+                     SOURCE),)
+
+        check = Check('F02', self.request.scope)
+        def without_curtailment(metrics: tuple[Metric, ...]) -> tuple[Fact, ...]:
+            return tuple(replace(fact, value=0) if fact.key.endswith('.curtailment_kwh')
+                         else fact for fact in readings(metrics))
+
+        for data_reader, expected in ((readings, (0, 10)), (without_curtailment, (10, 0))):
+            memory = infer((check,), self.catalog, data_reader, events=journal)
+            values = {fact.key: fact.value for fact in memory.facts}
+            self.assertEqual((values['F02.stop_kwh'], values['F02.limit_kwh']), expected)
+            self.assertEqual(values['F02.positive_kwh'], 13)
+            self.assertEqual(values['F02.lagging_kwh'], 3)
+            self.assertNotEqual(memory.outcomes[0].cause, 'confirmed')
 
     def test_journal_only_quality(self) -> None:
         """Проверка одного журнала не требует каналов, которые для неё не запрашивали."""
@@ -168,7 +255,8 @@ class EngineTests(unittest.TestCase):
         requested = [metric for batch in self.reads for metric in batch]
         self.assertEqual(len(requested), len(set(requested)))
         self.assertTrue(any('Цикл' in item.text for item in memory.findings))
-        self.assertTrue(any('F06' in item.text for item in memory.findings))
+        self.assertTrue(any(cyclic.goal('F06').title in item.text and 'F06' not in item.text
+                            for item in memory.findings))
 
     def test_outcomes(self) -> None:
         """Итог есть на каждый вопрос в порядке запроса, нехватка данных видна без текста."""
@@ -305,6 +393,13 @@ class EngineTests(unittest.TestCase):
                 self.assertIn(checks[0], memory.completed)
                 report = explain(Analysis(request, (SOURCE,), memory))
                 self.assertTrue(report.metrics or report.findings)
+                outcome, = report.outcomes
+                self.assertTrue(outcome.verdict)
+                self.assertTrue(outcome.verifications)
+                decisions = {item.id for item in report.decisions}
+                for item in outcome.verifications:
+                    self.assertIn(item.decision_id, decisions)
+                    self.assertTrue(item.reason and item.next_step)
 
     def test_reuse_operation(self) -> None:
         """Загрузить новый вопрос из YAML и воспроизвести ответ после удаления файлов."""
@@ -351,6 +446,7 @@ class EngineTests(unittest.TestCase):
 
         report = explain(Analysis(request, (SOURCE,), memory))
         self.assertIn('Новый вопрос F99 — 0.002 MWh', report.summary)
+        self.assertIn('Новый вопрос F99 — 0.002 MWh', report.outcomes[0].answer)
         self.assertIn('ENERGY.99', {decision.rule.id for decision in report.decisions})
         self.assertIn('F99.observed_mwh', {fact.key for fact in report.metrics})
         self.assertFalse(any(fact.key.startswith('F01.') for fact in report.metrics))

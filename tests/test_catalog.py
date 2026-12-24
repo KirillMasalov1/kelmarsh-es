@@ -27,7 +27,7 @@ def bundle() -> Bundle:
 def device(device_id: str, kind: str | None = 'turbine', **extra: object) -> Frame:
     """Создать паспорт с названием и видом. Значение None удаляет свойство."""
     values = {'title': f'Устройство {device_id}', 'kind': kind} | extra
-    units = {'rated_kw': 'kW', 'height_m': 'm'}
+    units = {'rated_kw': 'kW', 'height_m': 'm', 'latitude': 'deg', 'longitude': 'deg'}
     return Frame(device_id, 'instance', (), tuple(
         Property(key, value, units.get(key), PASSPORT)
         for key, value in values.items() if value is not None
@@ -58,6 +58,22 @@ def channels(cat: Catalog, object_id: str) -> set[str]:
 
 class CatalogTests(unittest.TestCase):
     """Связи экземпляров, классы, каналы и применимые проверки."""
+
+    def test_workspace_questions(self) -> None:
+        """Проверить обе роли и состав связанных вопросов на четырёх типах объектов."""
+        registry = catalog()
+        expected = {
+            'farm/kelmarsh': (4, 5), '1': (5, 3),
+            '1/drivetrain/gearbox': (1, 0), 'Grid_Meter': (0, 0),
+        }
+        for device_id, counts in expected.items():
+            options = registry.goals(Scope(device_id, Period(START, START + timedelta(days=1))))
+            ids = {item.id for item in options}
+            self.assertTrue(all(set(item.companions) <= ids - {item.id} for item in options))
+            self.assertEqual(tuple(sum(bool(item.question) and role in item.audience
+                                       for item in options)
+                                   for role in ('mechanic', 'analyst')), counts)
+            self.assertIn('quality', {item.tool for item in options})
 
     def test_device_links(self) -> None:
         """Турбина связана с классом модели, предками и парком."""
@@ -180,13 +196,28 @@ class CatalogTests(unittest.TestCase):
             return [check.goal for check in cat.checks(scope, mode)]
 
         self.assertEqual(goals(Mode.COMPREHENSIVE),
-                         ['F01', 'F02', 'F04', 'F05', 'F06', 'F07', 'F08', 'F09', 'F14'])
+                         ['F01', 'F02', 'F04', 'F05', 'F06', 'F07', 'F08', 'F09', 'F11', 'F14'])
+        for workspace, expected in (
+            ('mechanic', ['F04', 'F05', 'F06', 'F07', 'F08', 'F09', 'F14']),
+            ('analyst', ['F01', 'F02', 'F11', 'F14']),
+        ):
+            checks = cat.checks(scope, Mode.COMPREHENSIVE, workspace)
+            self.assertEqual([check.goal for check in checks], expected)
+            self.assertEqual([option.id for option in cat.goals(scope)
+                              if option.overview and workspace in option.audience], expected)
         self.assertEqual(goals(Mode.TARGETED),
                          ['F01', 'F02', 'F04', 'F05', 'F06', 'F07', 'F08', 'F09',
                           'F10', 'F11', 'F12', 'F14'])
         self.assertTrue(all(check.scope == scope for check in cat.checks(scope, Mode.TARGETED)))
         farm = replace(scope, object_id='farm/kelmarsh')
-        self.assertIn('F13', [check.goal for check in cat.checks(farm, Mode.COMPREHENSIVE)])
+        for workspace, expected in (
+            ('analyst', ['F01', 'F02', 'F03', 'F11', 'F13', 'F14']),
+            ('mechanic', ['F04', 'F05', 'F06', 'F08', 'F09', 'F14']),
+        ):
+            checks = cat.checks(farm, Mode.COMPREHENSIVE, workspace)
+            self.assertEqual([check.goal for check in checks], expected)
+            self.assertEqual(cat.checks(scope, Mode.TARGETED, workspace),
+                             cat.checks(scope, Mode.TARGETED))
         self.assertNotIn('F07', [check.goal for check in cat.checks(farm, Mode.TARGETED)])
         node = replace(scope, object_id='1/drivetrain/gearbox/lubrication')
         self.assertEqual([check.goal for check in cat.checks(node, Mode.COMPREHENSIVE)],
@@ -202,7 +233,11 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(options[0], Asset('farm/kelmarsh', 'Kelmarsh', None, 'Farm'))
         self.assertEqual([option.id for option in options if option.parent == 'farm/kelmarsh'],
                          ['1', '2', 'Grid_Meter', 'PMU'])
-        self.assertEqual(by_id['1'], Asset('1', 'Устройство 1', 'farm/kelmarsh', 'MM92'))
+        machine = by_id['1']
+        self.assertEqual(machine.passport.rated_kw, 2050)
+        self.assertEqual(machine.passport.commissioned, '2016-04-15')
+        self.assertIsNone(machine.passport.elevation_m)
+        self.assertIsNone(by_id['1/drivetrain/gearbox'].passport)
         self.assertEqual(by_id['1/drivetrain/gearbox'],
                          Asset('1/drivetrain/gearbox', 'Редуктор', '1/drivetrain', 'Gearbox'))
         self.assertEqual(by_id['2/rotor/blade/B'].title, 'Лопасть B')

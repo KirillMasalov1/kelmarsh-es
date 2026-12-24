@@ -3,7 +3,8 @@
 from collections import defaultdict
 from dataclasses import replace
 
-from .answers import compose_answer
+from .answer_data import AnswerIndex, prepare_answer, prepare_verdict
+from .answers import compose_answer, compose_verdict
 from .domain import Analysis, ContractError, Fact, Report
 
 
@@ -74,8 +75,10 @@ def explain(analysis: Analysis) -> Report:
         f'{request.scope.object_id} · {selected_goals}',
     ]
 
+    index = AnswerIndex(memory)
     templates = dict(memory.templates)
     contexts = dict(memory.contexts)
+    summaries = defaultdict(list)
     grouped_coverage = defaultdict(list)
     for fact in memory.facts:
         template = templates.get(fact.key)
@@ -88,13 +91,15 @@ def explain(analysis: Analysis) -> Report:
             grouped_coverage[fact.key].append(fact.coverage)
             continue
 
-        summary_lines.append(template.format(
+        line = template.format(
             object=fact.scope.object_id, goal=fact.key.partition('.')[0],
             start=fact.scope.period.start.isoformat(), value=_format_measurement(fact),
             context=contexts.get(fact.id, ''),
             usable=fact.coverage.usable if fact.coverage else '—',
             expected=fact.coverage.expected if fact.coverage else '—',
-        ))
+        )
+        summary_lines.append(line)
+        summaries[fact.key.partition('.')[0]].append(line)
 
     for key, coverages in grouped_coverage.items():
         summary_lines.append(templates[key].format(
@@ -108,7 +113,25 @@ def explain(analysis: Analysis) -> Report:
     elif not memory.findings and len(summary_lines) == 2:
         summary_lines.append('Проверки завершены без заключений. Исправность не подтверждена.')
 
-    outcomes = tuple(replace(outcome, answer=compose_answer(outcome, memory))
-                     for outcome in memory.outcomes)
+    outcomes = []
+    for outcome in memory.outcomes:
+        goal = outcome.check.goal
+        fields = templates.get(f'{goal}.display.fields', '').split()
+        monthly = templates.get(f'{goal}.display.monthly')
+        operation = templates.get(f'{goal}.display.formatter', '')
+        answer_data = prepare_answer(outcome, memory, operation, index)
+        highlighted = templates.get(f'{goal}.display.highlight', '').split()
+        answer = compose_answer(outcome, answer_data, templates)
+        if not answer:
+            answer = tuple(summaries[goal])
+        outcomes.append(replace(
+            outcome, answer=answer,
+            highlighted=any(row.section in highlighted for row in answer_data),
+            fields=tuple(f'{goal}.{slot}' for slot in fields),
+            monthly=f'{goal}.{monthly}' if monthly else None,
+            verdict=compose_verdict(prepare_verdict(
+                outcome, association_summary=templates.get(f'{goal}.display.verdict_summary') == 'association',
+            ), templates),
+        ))
     return Report(request, analysis.versions, memory.facts, memory.findings, memory.decisions,
-                  '\n'.join(summary_lines), tuple(explanations), outcomes)
+                  '\n'.join(summary_lines), tuple(explanations), tuple(outcomes))

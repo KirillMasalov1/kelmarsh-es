@@ -10,9 +10,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from .catalog import Catalog
+from .postgres_facts import read_journal
 from .domain import (
-    Asset, ContractError, Mode, Option, Period, Problem, Request, Scope, Series, StorageError,
-    TaskStatus,
+    Asset, ContractError, FleetPower, Mode, Option, Period, Problem, Request, Scope, Series, StorageError,
+    JournalPage, TaskStatus,
 )
 
 router = APIRouter(prefix='/v1')
@@ -69,6 +70,37 @@ async def goals(
         return problem_response(Problem('not_found', 'Объект отсутствует в каталоге'))
 
 
+@router.get('/journal', response_model=JournalPage, responses={
+    code: {'model': Problem} for code in (404, 422, 503)
+})
+async def journal(
+    object_id: str, start: datetime, end: datetime, http: HttpRequest,
+    search: str = Query('', max_length=120), page: int = Query(0, ge=0, le=1_000_000),
+) -> JournalPage | JSONResponse:
+    """Выдать страницу журнала выбранной турбины или всех турбин парка."""
+    period = Period(start, end)
+    if not valid_period(period):
+        return problem_response(Problem('invalid', 'Проверьте период UTC'))
+    catalog = await request_catalog(http)
+    if isinstance(catalog, JSONResponse):
+        return catalog
+    try:
+        options = catalog.goals(Scope(object_id, period))
+    except ContractError:
+        return problem_response(Problem('not_found', 'Объект отсутствует в каталоге'))
+    if not any(option.tool == 'journal' for option in options):
+        return problem_response(Problem('invalid', 'У объекта нет журнала'))
+    devices = (object_id,)
+    if 'Farm' in catalog.classes(object_id):
+        devices = tuple(asset.id for asset in catalog.objects() if asset.passport)
+    try:
+        return await run_in_threadpool(
+            read_journal, http.app.state.database, devices, period, search.strip(), page,
+        )
+    except StorageError:
+        return problem_response(Problem('unavailable', 'Журнал недоступен'))
+
+
 @router.get('/channels', response_model=tuple[Option, ...], responses={
     code: {'model': Problem} for code in (404, 503)
 })
@@ -81,6 +113,22 @@ async def channels(object_id: str, http: HttpRequest) -> tuple[Option, ...] | JS
         return catalog.measured(object_id)[1]
     except ContractError:
         return problem_response(Problem('not_found', 'Объект отсутствует в каталоге'))
+
+
+@router.get('/fleet-power', response_model=tuple[FleetPower, ...], responses={
+    422: {'model': Problem}, 503: {'model': Problem},
+})
+async def fleet_power(
+    http: HttpRequest, start: datetime, end: datetime,
+) -> tuple[FleetPower, ...] | JSONResponse:
+    """Получить среднюю мощность и покрытие каждой машины за общий период UTC."""
+    period = Period(start, end)
+    if not valid_period(period):
+        return problem_response(Problem('invalid', 'Проверьте период UTC'))
+    try:
+        return await run_in_threadpool(http.app.state.fleet_power, period)
+    except StorageError:
+        return problem_response(Problem('unavailable', 'База данных недоступна'))
 
 
 @router.get('/series', response_model=tuple[Series, ...], responses={

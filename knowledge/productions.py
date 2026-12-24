@@ -95,6 +95,7 @@ def parse_actions(row: dict, goals: dict[str, Goal]) -> tuple[Action, ...]:
         restricted = outcome in ('conflict', 'insufficient')
         for entry in yaml_list(branch):
             operator, arguments = single_operator(entry)
+            related_goal = None
             if operator == 'emit' and not restricted:
                 check_fields(arguments, 'key value')
                 target, value = nonempty_text(arguments['key']), arguments['value']
@@ -106,7 +107,13 @@ def parse_actions(row: dict, goals: dict[str, Goal]) -> tuple[Action, ...]:
                 if target not in hypotheses or value not in ('support', 'against'):
                     raise ContractError('Некорректная ссылка на гипотезу')
             elif operator == 'finding':
-                check_fields(arguments, 'kind text')
+                if isinstance(arguments, dict) and 'related_goal' in arguments:
+                    check_fields(arguments, 'kind text related_goal')
+                    related_goal = nonempty_text(arguments['related_goal'])
+                    if arguments['kind'] != 'recommendation' or related_goal not in goals:
+                        raise ContractError(f'Недопустимая ссылка рекомендации {related_goal}')
+                else:
+                    check_fields(arguments, 'kind text')
                 target, value = arguments['kind'], nonempty_text(arguments['text'])
                 if target not in ('observation', 'limitation', 'recommendation', 'hypothesis'):
                     raise ContractError('Неизвестный вид заключения')
@@ -118,7 +125,7 @@ def parse_actions(row: dict, goals: dict[str, Goal]) -> tuple[Action, ...]:
                     raise ContractError(f'Недопустимая следующая цель {target}')
             else:
                 raise ContractError(f'Действие {operator} запрещено для {outcome}')
-            actions.append(Action(outcome, operator, target, value))
+            actions.append(Action(outcome, operator, target, value, related_goal))
     return tuple(actions)
 
 

@@ -5,6 +5,8 @@ export interface Asset {
   readonly title: string;
   readonly parent: string | null;
   readonly class_id: string;
+  readonly passport: TurbinePassport | null;
+  readonly scada_years: ReadonlyArray<number>;
 }
 
 export interface Check {
@@ -39,6 +41,7 @@ export interface Fact {
   readonly sources: ReadonlyArray<Source>;
   readonly derived_by: string | null;
   readonly context: string;
+  readonly wind: WindGroup | null;
 }
 
 export interface Finding {
@@ -46,12 +49,32 @@ export interface Finding {
   readonly kind: "observation" | "hypothesis" | "recommendation" | "limitation";
   readonly text: string;
   readonly decision_ids: ReadonlyArray<string>;
+  readonly related_goal: string | null;
+}
+
+export interface JournalEntry {
+  readonly device: string;
+  readonly start: string;
+  readonly end: string | null;
+  readonly status: string | null;
+  readonly code: string | null;
+  readonly message: string | null;
+}
+
+export interface JournalPage {
+  readonly entries: ReadonlyArray<JournalEntry>;
+  readonly more: boolean;
 }
 
 export interface Option {
   readonly id: string;
   readonly title: string;
   readonly audience: ReadonlyArray<string>;
+  readonly direction: string | null;
+  readonly question: string | null;
+  readonly tool: string | null;
+  readonly companions: ReadonlyArray<string>;
+  readonly overview: boolean;
 }
 
 export interface Outcome {
@@ -59,6 +82,11 @@ export interface Outcome {
   readonly status: "resolved" | "partial" | "insufficient" | "conflict" | "exhausted";
   readonly cause: "confirmed" | "supported" | "unconfirmed" | "conflict" | "no_deviation" | null;
   readonly answer: ReadonlyArray<string>;
+  readonly fields: ReadonlyArray<string>;
+  readonly monthly: string | null;
+  readonly verifications: ReadonlyArray<Verification>;
+  readonly verdict: ReadonlyArray<string>;
+  readonly highlighted: boolean;
 }
 
 export interface Period {
@@ -103,6 +131,54 @@ export interface Series {
   readonly unit: string | null;
   readonly step_seconds: number;
   readonly points: ReadonlyArray<Point>;
+  readonly summary: SeriesSummary | null;
+}
+
+export interface SeriesSummary {
+  readonly mean: number | null;
+  readonly minimum: number | null;
+  readonly maximum: number | null;
+  readonly count: number;
+}
+
+export interface FleetPower {
+  readonly device_id: string;
+  readonly mean_kw: number | null;
+  readonly count: number;
+  readonly expected: number;
+}
+
+export interface TurbinePassport {
+  readonly manufacturer: string | null;
+  readonly model: string | null;
+  readonly commissioned: string | null;
+  readonly rated_kw: number | null;
+  readonly height_m: number | null;
+  readonly diameter_m: number | null;
+  readonly elevation_m: number | null;
+}
+
+export interface WindGroup {
+  readonly peer_id: string;
+  readonly speed_ms: number;
+  readonly observations: number;
+  readonly control: number | null;
+  readonly eligible: boolean;
+}
+
+export interface Verification {
+  readonly hypothesis: string;
+  readonly statement: string;
+  readonly status: "confirmed" | "supported" | "refuted" | "against" | "conflict" | "insufficient" | "unchecked";
+  readonly count: number;
+  readonly example: Scope;
+  readonly reason: string;
+  readonly measurements: string;
+  readonly next_step: string;
+  readonly decision_id: string;
+  readonly unit: "interval" | "episode" | "comparison" | "period";
+  readonly role: "diagnostic" | "observation" | "quality";
+  readonly highlighted: boolean;
 }
 
 export interface Request {
@@ -110,6 +186,7 @@ export interface Request {
   readonly scope: Scope;
   readonly mode: "targeted" | "comprehensive";
   readonly goals: ReadonlyArray<string>;
+  readonly workspace: "mechanic" | "analyst" | null;
 }
 
 export interface Rule {

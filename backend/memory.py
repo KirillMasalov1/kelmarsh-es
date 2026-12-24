@@ -6,7 +6,7 @@ from enum import StrEnum
 
 from .catalog import Catalog
 from .domain import (
-    Check, Decision, Fact, Finding, HypothesisEvidence, Memory, Quality, Rule, Source,
+    Check, Decision, Fact, Finding, HypothesisEvidence, Memory, Quality, Rule, Source, Verification,
 )
 from .evaluator import RuleEvaluator
 
@@ -47,6 +47,8 @@ class Result:
     conflict: bool = False
     limited: bool = False
     aligned: bool = False
+    stop_windows: dict[int, str] = field(default_factory=dict)
+    verifications: tuple[Verification, ...] = ()
     no_deviation: bool = False
     empty: bool = False
 
@@ -62,6 +64,8 @@ class WorkingMemory:
     def __init__(self, catalog: Catalog) -> None:
         """Создать пустые индексы для одной экспертизы."""
         self.catalog = catalog
+        self.review_rules = {item.verification for item in catalog.bundle.hypotheses
+                             if item.verification and '.' in item.verification}
         self.states: dict[Task, Status] = {}
         self.results: dict[Task, Result] = {}
         self.current = Result()
@@ -79,22 +83,25 @@ class WorkingMemory:
         """Добавить выходы операции. Пропуск нельзя засчитать как доступный результат."""
         for fact in facts:
             self.facts[fact.id] = fact
+            if fact.wind is not None and not fact.wind.eligible:
+                continue
             if fact.value is not None and fact.quality in (Quality.VALID, Quality.PARTIAL):
                 self.current.available.add(fact.key)
                 if fact.value is True and fact.quality == Quality.VALID:
                     self.current.confirmed.setdefault(fact.key, fact)
 
     def record(self, check: Check, reason: str, facts: tuple[Fact, ...] = (),
-               children: tuple[Check, ...] = (), *, limitation: bool = False) -> None:
+               children: tuple[Check, ...] = (), *, limitation: bool = False,
+               rule: Rule | None = None, outcome: str | None = None) -> None:
         """Записать переход между целями или причину остановки ветви.
 
         children связывает родительский вопрос с подцелями. При limitation
         причина также попадает в список ограничений итогового отчёта.
         """
-        rule = Rule(check.goal + '.route', '1', check.goal, (), (), ROUTING)
+        rule = rule or Rule(check.goal + '.route', '1', check.goal, (), (), ROUTING)
         decision_id = f'route:{len(self.decisions)}'
         self.decisions.append(Decision(
-            decision_id, check, rule, 'insufficient' if limitation else 'matched',
+            decision_id, check, rule, outcome or ('insufficient' if limitation else 'matched'),
             tuple(fact.id for fact in facts), reason, children,
         ))
         self.facts.update((fact.id, fact) for fact in facts)
@@ -154,7 +161,7 @@ class WorkingMemory:
                     pending_producers.append(decision)
                 continue
             if not (evaluation.facts or evaluation.findings or evaluation.testimony
-                    or decision.outcome == 'conflict'):
+                    or decision.outcome == 'conflict' or rule.id in self.review_rules):
                 continue
 
             self.decisions.extend(pending_producers)
@@ -164,7 +171,9 @@ class WorkingMemory:
             self.facts.update((fact.id, fact) for fact in window_memory.facts)
             self.testimony.extend(evaluation.testimony)
             for finding in evaluation.findings:
-                text = f'{context}. {finding.text}' if context else finding.text
+                text = finding.text
+                if context and finding.kind != 'recommendation':
+                    text = f'{context}. {text}'
                 self.findings.append(replace(finding, text=text))
             if decision.outcome == 'conflict' and not evaluation.findings:
                 self.findings.append(Finding(
@@ -178,7 +187,7 @@ class WorkingMemory:
             if evidence_by_hypothesis[hypothesis]:
                 self.findings.append(Finding(
                     check.scope, 'limitation',
-                    f'{hypothesis}. Есть основания за и против. Однозначный вывод невозможен.',
+                    'Есть основания за и против версии. Однозначный вывод невозможен.',
                     tuple(evidence_by_hypothesis[hypothesis]),
                 ))
 
@@ -205,5 +214,6 @@ class WorkingMemory:
             for plan in self.catalog.bundle.execution if plan.goal in goals
             for slot, template in plan.templates
         )
+        templates += tuple((f'verdict.{key}', text) for key, text in self.catalog.bundle.verdicts)
         return Memory(tuple(self.facts.values()), tuple(decisions), tuple(self.findings),
                       completed, tuple(self.testimony), templates, tuple(self.contexts.items()))
