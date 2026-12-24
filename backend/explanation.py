@@ -120,11 +120,14 @@ def explain(analysis: Analysis) -> Report:
         monthly = templates.get(f'{goal}.display.monthly')
         operation = templates.get(f'{goal}.display.formatter', '')
         answer_data = prepare_answer(outcome, memory, operation, index)
+        highlighted = templates.get(f'{goal}.display.highlight', '').split()
         answer = compose_answer(outcome, answer_data, templates)
         if not answer:
             answer = tuple(summaries[goal])
         outcomes.append(replace(
-            outcome, answer=answer, fields=tuple(f'{goal}.{slot}' for slot in fields),
+            outcome, answer=answer,
+            highlighted=any(row.section in highlighted for row in answer_data),
+            fields=tuple(f'{goal}.{slot}' for slot in fields),
             monthly=f'{goal}.{monthly}' if monthly else None,
             verdict=compose_verdict(prepare_verdict(
                 outcome, association_summary=templates.get(f'{goal}.display.verdict_summary') == 'association',

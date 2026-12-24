@@ -52,10 +52,29 @@ export interface Finding {
   readonly related_goal: string | null;
 }
 
+export interface JournalEntry {
+  readonly device: string;
+  readonly start: string;
+  readonly end: string | null;
+  readonly status: string | null;
+  readonly code: string | null;
+  readonly message: string | null;
+}
+
+export interface JournalPage {
+  readonly entries: ReadonlyArray<JournalEntry>;
+  readonly more: boolean;
+}
+
 export interface Option {
   readonly id: string;
   readonly title: string;
   readonly audience: ReadonlyArray<string>;
+  readonly direction: string | null;
+  readonly question: string | null;
+  readonly tool: string | null;
+  readonly companions: ReadonlyArray<string>;
+  readonly overview: boolean;
 }
 
 export interface Outcome {
@@ -67,6 +86,7 @@ export interface Outcome {
   readonly monthly: string | null;
   readonly verifications: ReadonlyArray<Verification>;
   readonly verdict: ReadonlyArray<string>;
+  readonly highlighted: boolean;
 }
 
 export interface Period {
@@ -157,6 +177,8 @@ export interface Verification {
   readonly next_step: string;
   readonly decision_id: string;
   readonly unit: "interval" | "episode" | "comparison" | "period";
+  readonly role: "diagnostic" | "observation" | "quality";
+  readonly highlighted: boolean;
 }
 
 export interface Request {
@@ -164,6 +186,7 @@ export interface Request {
   readonly scope: Scope;
   readonly mode: "targeted" | "comprehensive";
   readonly goals: ReadonlyArray<string>;
+  readonly workspace: "mechanic" | "analyst" | null;
 }
 
 export interface Rule {

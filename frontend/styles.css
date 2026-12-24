@@ -174,3 +174,74 @@ summary.link{display:inline-block;line-height:44px}
 .verdict{margin:22px 0;padding:16px 20px;border-left:4px solid var(--gold);background:color-mix(in srgb,var(--gold) 9%,transparent);line-height:1.55}
 .verdict h4{margin:0 0 8px;color:var(--gold);font-size:21px}
 .verdict p{margin:8px 0 0}
+
+/* Полотно дерева решений с отдельной панелью оснований. */
+.decision-tree{margin:8px 0 20px;border:1px solid var(--rule);border-radius:12px;overflow:hidden}
+.tree-controls{display:flex;align-items:center;gap:12px;padding:4px 14px;border-bottom:1px solid var(--rule)}
+.tree-controls button{min-width:36px}
+.tree-viewport{overflow:auto;max-height:460px;min-height:245px}
+.tree-graph{width:max-content;min-width:100%;box-sizing:border-box;padding:22px 14px}
+.tree-node{display:flex;align-items:center;flex-direction:column;position:relative;padding:0 5px}
+.tree-node-button{position:relative;width:132px;display:grid;justify-items:center;align-content:start;gap:4px;min-height:112px;padding:5px;color:var(--ink);background:transparent;border:0;cursor:pointer;text-align:center;line-height:1.25}
+.tree-node-button[aria-pressed="true"] .tree-badge{outline:2px solid var(--gold);outline-offset:3px}
+.tree-node-title{font-size:13px;font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.tree-node-button small{font-size:11px;color:var(--mute)}
+.tree-badge{width:46px;height:46px;display:grid;place-items:center;border:2px solid var(--rule);border-radius:50%;font-weight:700}
+.tree-badge[data-outcome="matched"]{border-color:#448269}
+.tree-badge[data-outcome="unmatched"]{border-color:#758696}
+.tree-badge[data-outcome="insufficient"]{border-color:var(--gold)}
+.tree-badge[data-outcome="conflict"]{border-color:#d46e5b}
+.tree-toggle{position:absolute;top:36px;left:calc(50% + 15px);width:17px;height:17px;background:var(--ground);border:1px solid var(--rule);border-radius:50%;font-size:13px}
+.tree-children{position:relative;display:flex;align-items:flex-start;padding-top:20px}
+.tree-children::before{content:"";position:absolute;top:0;left:50%;height:10px;border-left:1px solid var(--rule)}
+.tree-children>.tree-node::before{content:"";position:absolute;top:-10px;left:50%;height:14px;border-left:1px solid var(--rule)}
+.tree-children>.tree-node::after{content:"";position:absolute;top:-10px;left:0;right:0;border-top:1px solid var(--rule)}
+.tree-children>.tree-node:first-child::after{left:50%}
+.tree-children>.tree-node:last-child::after{right:50%}
+.tree-inspector{padding:12px 14px;border-top:1px solid var(--rule);overflow-wrap:anywhere}
+.tree-inspector h4,.tree-inspector p{margin:0 0 6px}
+.tree-explanation{margin:10px 0}
+
+/* Рабочая область и вопросы */
+[hidden]{display:none!important}
+#formError{width:100%}
+#object{min-width:0;max-width:100%}
+.work-tools,.diagnosis-title{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap}
+.work-tools{border-bottom:1px solid var(--rule);padding-top:10px}
+.work-tools button{padding:12px 2px;border:0;border-bottom:3px solid transparent;background:none;color:var(--mute);font:inherit;cursor:pointer}
+.work-tools [aria-pressed=true]{color:var(--gold);border-color:currentColor}
+.diagnosis{margin-block:32px}
+.diagnosis-title{justify-content:space-between;margin-bottom:16px}
+.diagnosis-title h2{font:700 32px 'Cormorant Garamond',Georgia,serif;margin:0}
+.questions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:12px}
+.question-card{position:relative;border:1px solid var(--rule);border-radius:12px;background:color-mix(in srgb,var(--ink) 4%,transparent);color:var(--ink);text-align:left;padding:18px 40px 20px 18px;font:inherit;cursor:pointer;overflow-wrap:anywhere}
+.question-card small{display:block;margin-bottom:9px;color:var(--mute)}
+.question-card:after{content:"↗";position:absolute;right:15px;top:14px;color:var(--gold);font-size:20px}
+.question-card:hover,.question-card:focus-visible{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 8%,transparent)}
+.question-card:disabled{opacity:.6;cursor:wait}
+#result{scroll-margin-top:32px}
+#result:focus{outline:none}
+.event-controls{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin:16px 0}
+.event-controls input{min-width:0;max-width:100%;box-sizing:border-box}
+.events{max-height:380px;overflow:auto;overflow-wrap:anywhere}
+.events article{display:grid;gap:4px 16px;padding:12px 0;border-bottom:1px solid var(--rule)}
+.events small{color:var(--mute)}
+@media(min-width:700px){.events article{grid-template-columns:150px 1fr}.events small{grid-column:2}}
+.next-checks{margin:20px 0;padding:14px 18px;border-radius:10px;background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.next-checks h4{margin:0}
+.next-checks small{color:var(--mute)}
+.next-checks .link{text-align:left}
+
+/* Сводка периода и переход к уже рассчитанной проверке */
+.period-summary{line-height:1.5;overflow-wrap:anywhere}
+.period-summary h3{margin:28px 0 12px;font-size:22px}
+.period-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px}
+.period-card{display:flex;flex-direction:column;gap:12px;padding:20px;border-radius:12px;border:1px solid var(--rule);background:color-mix(in srgb,var(--gold) 5%,transparent)}
+.period-card h4{margin:0;font-size:18px;color:var(--gold)}
+.period-card small,.period-check small{display:block;color:var(--mute);margin:4px 0}
+.period-step{border-top:1px solid var(--rule);padding-top:12px}
+.period-card button{margin-top:auto;align-self:flex-start}
+.period-summary .link{text-align:left}
+.period-summary details,.period-back{margin-top:24px}
+.period-limit,.period-check{padding:12px 0;border-top:1px solid var(--rule)}
+.period-check{display:flex;justify-content:space-between;align-items:baseline;gap:4px 20px;flex-wrap:wrap}

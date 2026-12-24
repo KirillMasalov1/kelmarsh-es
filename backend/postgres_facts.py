@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .features import Event
 from .domain import (
     ContractError, Coverage, Fact, FleetPower, Frame, Metric, Period, Point, Property, Quality, Scope,
-    Series, SeriesSummary, Source, StorageError,
+    JournalEntry, JournalPage, Series, SeriesSummary, Source, StorageError,
 )
 
 _PASSPORT_FILE = 'Kelmarsh_WT_static.csv'
@@ -475,3 +475,27 @@ def worker_database() -> Engine:
     StorageError в read_snapshot, а проверка перед выдачей заменяет оборванные соединения.
     """
     return create_engine('postgresql+psycopg://', creator=_connect, pool_pre_ping=True)
+
+
+def read_journal(engine: Engine, devices: tuple[str, ...], period: Period,
+                 search: str, page: int) -> JournalPage:
+    """Прочитать до 30 записей по времени начала с устойчивым порядком при совпадениях.
+
+    Учитываем пересечения с периодом UTC. Для событий без окончания
+    проверяем лишь начало. Поиск буквальный, по всем страницам журнала.
+    """
+    query = text("""
+        SELECT device_id, started_at, ended_at, status, code, message
+        FROM events
+        WHERE device_id = ANY(:devices) AND started_at < :end
+          AND (started_at >= :start OR ended_at > :start)
+          AND strpos(lower(concat_ws(' ', device_id, status, code, message)), lower(:search)) > 0
+        ORDER BY started_at, id
+        LIMIT 31 OFFSET :offset
+    """)
+    with read_snapshot(engine) as connection:
+        rows = connection.execute(query, {
+            'devices': list(devices), 'start': period.start, 'end': period.end,
+            'search': search, 'offset': page * 30,
+        }).all()
+    return JournalPage(tuple(JournalEntry(*row) for row in rows[:30]), len(rows) > 30)

@@ -11,7 +11,7 @@ from sqlalchemy.engine import Engine
 from .calculations import Calculation, EventReader, FactReader, Snapshot, sum_metrics
 from .catalog import Catalog
 from .domain import (
-    Analysis, Check, ContractError, Finding, Memory, Mode, Outcome, Report, Request, Scope,
+    Analysis, Check, ContractError, Finding, Memory, Mode, Outcome, Report, Request, Rule, Scope, Source,
 )
 from .explanation import explain
 from .memory import Result, Status, Task, WorkingMemory
@@ -31,7 +31,7 @@ def plan_checks(request: Request, catalog: Catalog) -> tuple[Check, ...]:
     Raises:
         ContractError: Режим, цель или выбранный объект несовместимы.
     """
-    allowed = catalog.checks(request.scope, request.mode)
+    allowed = catalog.checks(request.scope, request.mode, request.workspace)
     if request.mode == Mode.COMPREHENSIVE:
         if request.goals or not allowed:
             raise ContractError('Недоступный комплексный запрос')
@@ -118,7 +118,9 @@ class _Search:
             tasks.append(Task(local, selected))
 
         if not tasks:
-            self.memory.record(check, f'Нет доступного маршрута для {check.goal}', limitation=True)
+            question = self.catalog.goal(check.goal).title
+            self.memory.record(check, f'«{question}» — нет подходящего оборудования для проверки.',
+                               limitation=True)
         elif len(tasks) > 1 or tasks[0].check != check:
             self.memory.record(check, 'Переход по PART_OF',
                                children=tuple(task.check for task in tasks))
@@ -197,13 +199,14 @@ class _Search:
 
         if task not in self.alternatives:
             job = Calculation(task, plan, self.data, self.memory)
+            hypotheses = tuple(self.hypotheses[item.hypothesis] for item in goal.alternatives
+                               if self.hypotheses[item.hypothesis].verification not in ('', 'refinement'))
+            if hypotheses:
+                self.memory.record(check, 'Версии из БЗ: ' + ', '.join(item.id for item in hypotheses))
             previous = len(self.memory.decisions)
             job.execute()
-            hypotheses = tuple(self.hypotheses[item.hypothesis] for item in goal.alternatives
-                               if self.hypotheses[item.hypothesis].verification)
             if plan.explanation and result.stop_windows and hypotheses:
-                speed = dict(self.plans['F11'].parameters)
-                result.verifications = verify(job, hypotheses, (speed['min_speed'], speed['max_speed']))
+                result.verifications = verify(job, hypotheses)
             elif hypotheses and plan.operation in CHECKS:
                 if task in self.requested:
                     result.verifications = review_scenario(job, hypotheses)
@@ -235,7 +238,7 @@ class _Search:
         if confirmed:
             for name, proof in proofs.items():
                 hypothesis = self.hypotheses[name]
-                reason = f'Причина подтверждена по критерию {proof.key}. {hypothesis.statement}.'
+                reason = f'Причина подтверждена. {hypothesis.statement}.'
                 self.memory.record(check, reason, (proof,))
                 ids = list(result.evidence.get(name, ()))
                 if proof.derived_by:
@@ -292,11 +295,12 @@ class _Search:
             self.memory.record(check, 'Сохраняются противоречивые основания.', limitation=True)
             return Status.CONFLICT
         if result.empty:
-            self.memory.record(check, f'{check.goal}. Нет значений ни по одному каналу.', limitation=True)
+            self.memory.record(check, 'За выбранный период нет измерений.', limitation=True)
             return Status.INSUFFICIENT
         if not sufficient:
-            missing = ', '.join(sorted(required - result.available))
-            self.memory.record(check, f'{check.goal}. Нет данных для {missing}.', limitation=True)
+            question = self.catalog.goal(check.goal).title
+            self.memory.record(check, f'«{question}» — для полного ответа не хватает измерений.',
+                               limitation=True)
             if required & result.available:
                 return Status.PARTIAL
             return Status.INSUFFICIENT
@@ -307,7 +311,7 @@ class _Search:
                       'Проверены доступные версии.' if result.evidence or result.aligned else
                       dict(plan.limitations).get('no_evidence', 'Нет подтверждающих данных.'))
             status = Status.PARTIAL if result.limited else Status.EXHAUSTED
-            self.memory.record(check, f'{check.goal}. Причина не доказана. {reason}', limitation=True)
+            self.memory.record(check, f'Причина не доказана. {reason}', limitation=True)
             return status
         return Status.PARTIAL if result.limited else Status.RESOLVED
 
@@ -358,9 +362,44 @@ class _Search:
             if plan.aggregate and tasks and tasks[0].check != root:
                 children = tuple(task.check for task in tasks)
                 sum_metrics(self.memory, root, children, plan.sum_slots)
+        self.refine_supplemented_versions()
         completed.update(dict.fromkeys(roots))
         outcomes = tuple(self.outcome(root, tasks) for root, tasks in routes.items())
         return replace(self.memory.finish(tuple(completed)), outcomes=outcomes)
+
+    def refine_supplemented_versions(self) -> None:
+        """Оценить версии по связанным проверкам с сохранением области источника."""
+        decisions = {decision.id: decision for decision in self.memory.decisions}
+        source = Source('Каталог гипотез', '1', 'knowledge/hypotheses/catalog.yaml')
+        for parent, child in self.supplements.items():
+            result = self.memory.results[parent]
+            self.memory.current = result
+            alternatives = self.catalog.goal(parent.check.goal).alternatives
+            for alternative in alternatives:
+                hypothesis = self.hypotheses[alternative.hypothesis]
+                if not hypothesis.from_review:
+                    continue
+                for review in self.memory.results[child].verifications:
+                    if review.hypothesis != hypothesis.from_review:
+                        continue
+                    scope = parent.check.scope
+                    if (review.example.object_id != scope.object_id
+                            or review.example.period.start < scope.period.start
+                            or review.example.period.end > scope.period.end):
+                        continue
+                    decision = decisions[review.decision_id]
+                    evidence = tuple(self.memory.facts[key] for key in decision.evidence)
+                    reasons = {'supported': hypothesis.support, 'against': hypothesis.against}
+                    reason = reasons.get(review.status, review.reason).rstrip('.')
+                    text = f'{reason}. {hypothesis.limitation}.'
+                    rule = Rule(hypothesis.id, str(hypothesis.version), parent.check.goal, (), (), source)
+                    self.memory.record(parent.check, text, evidence, (child.check,),
+                                       rule=rule, outcome=decision.outcome)
+                    result.verifications += (replace(
+                        review, hypothesis=hypothesis.id, statement=hypothesis.statement,
+                        reason=text, next_step=hypothesis.next_step,
+                        decision_id=self.memory.decisions[-1].id,
+                    ),)
 
     def outcome(self, root: Check, tasks: tuple[Task, ...]) -> Outcome:
         """Свести состояния исполнителей вопроса. Без маршрута данных недостаточно."""
@@ -373,9 +412,14 @@ class _Search:
         status = next(status for status in SEVERITY if status in states)
         cause = None
         reviews = tuple(
-            item for task in tasks
+            replace(
+                item, role=hypothesis.role,
+                highlighted=hypothesis.highlight and item.status in ('confirmed', 'supported'),
+            )
+            for task in tasks
             for source in ((task, self.supplements[task]) if task in self.supplements else (task,))
             for item in self.memory.results[source].verifications
+            for hypothesis in (self.hypotheses[item.hypothesis],)
         )
         if self.plans[root.goal].explanation:
             if status == Status.CONFLICT or any(item.status == 'conflict' for item in reviews):

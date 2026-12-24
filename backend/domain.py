@@ -40,6 +40,7 @@ class Request:
     scope: Scope
     mode: Mode
     goals: tuple[str, ...]
+    workspace: Literal['mechanic', 'analyst'] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +226,8 @@ class Verification:
     next_step: str
     decision_id: str
     unit: Literal['interval', 'episode', 'comparison', 'period'] = 'interval'
+    role: Literal['diagnostic', 'observation', 'quality'] = 'diagnostic'
+    highlighted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,6 +250,7 @@ class Outcome:
     monthly: str | None = None
     verifications: tuple[Verification, ...] = ()
     verdict: tuple[str, ...] = ()
+    highlighted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,6 +305,11 @@ class Option:
     id: str
     title: str
     audience: tuple[str, ...] = ()
+    direction: str | None = None
+    question: str | None = None
+    tool: str | None = None
+    companions: tuple[str, ...] = ()
+    overview: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -394,3 +403,23 @@ class TaskStatus:
     status: Literal['pending', 'running', 'completed', 'failed']
     report: Report | None = None
     error: Problem | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class JournalEntry:
+    """Исходные границы и содержание одной записи журнала устройства."""
+
+    device: str
+    start: datetime
+    end: datetime | None
+    status: str | None
+    code: str | None
+    message: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class JournalPage:
+    """Страница упорядоченных событий и признак наличия следующей страницы."""
+
+    entries: tuple[JournalEntry, ...]
+    more: bool

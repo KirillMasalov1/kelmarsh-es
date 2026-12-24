@@ -37,6 +37,10 @@ class SearchTests(unittest.TestCase):
                 ('id: F01', 'id: F02'), ('id: F01', 'id: F01\n  id: F01'),
                 ('[F04]', '[F02]'), ('[Farm]', '[Unknown]'),
                 ('required: [F14]', 'required: F14'),
+                ('companions: [F02]', 'companions: [F01]'),
+                ('companions: [F02]', 'companions: [F99]'),
+                ('tool: overview', 'tool: invented'),
+                ('audience: [analyst]', 'audience: [unknown]'),
             ):
                 with self.subTest(change=new), self.assertRaises(ContractError):
                     path.write_text(original.replace(old, new, 1))

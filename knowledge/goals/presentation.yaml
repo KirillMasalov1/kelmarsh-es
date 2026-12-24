@@ -14,6 +14,7 @@ F01:
   display.monthly: "observed_mwh"
   observed_mwh: "{object} · {start} — выработка {value}, покрытие {usable}/{expected}"
 F02:
+  display.highlight: "total"
   display.order: "missing no_deviation partial total group journal devices surplus coverage cause"
   text.group: "{name} — {energy}, {share}."
   text.journal: "Самая длительная остановка в журнале — «{event}», {duration}. Длительность не определяет объём потерь."
@@ -34,13 +35,16 @@ F02:
   negative_kwh: "{object} — превышение со знаком {value}"
   balance_kwh: "{object} — баланс {value}, покрытие {usable}/{expected}"
 F03:
-  display.order: "missing leader ordering repeats changed"
-  text.ordering: "Очередь по недовыработке: {items}."
+  display.highlight: "leader tied"
+  display.order: "missing no_loss leader tied ordering repeats changed"
+  text.ordering: "Очередь по недовыработке на общих метках: {items}."
   text.repeats: "Больше всего повторяющихся остановок: {devices}, {count}."
   text.changed: "Очередь построена по интервалам, где есть данные всех турбин. Без этого условия порядок другой."
   display.formatter: priorities
   display.fields: "common rank_changes shared_leaders common_rank common_kwh loss_rank repeat_rank"
   text.missing: "Очередь не построить: нет интервалов с данными о потерях по всем турбинам."
+  text.no_loss: "На общих метках недовыработки не было."
+  text.tied: "На общих метках одинаковая наибольшая недовыработка у турбин {devices}, по {energy}."
   text.leader: "Начните с турбины {device}{loss}."
   text.leader_loss: ": у неё наибольшая недовыработка, {energy}"
   rank_changes: "{object} — изменили позицию на общих окнах · {value}"
@@ -70,6 +74,7 @@ F05:
   text.single: "{device} простояла {duration}, {stops}."
   union_seconds: "{object} — закрытые Stop {value}"
 F06:
+  display.highlight: "total"
   display.order: "missing empty total episode"
   display.limit: "5"
   display.remaining: "И ещё {count}: полный список в показателях."
@@ -82,6 +87,7 @@ F06:
   text.total: "Связь пропадала сразу у нескольких турбин {count}."
   group_count: "{object} — эпизоды связи на нескольких турбинах · {value}"
 F07:
+  display.highlight: "duration"
   display.order: "missing no_deviation partial peak minor duration episodes episode cause"
   text.duration: "Заметные провалы мощности заняли в сумме {duration}."
   text.episodes: "Провалы с наибольшей расчётной недовыработкой:"
@@ -99,6 +105,7 @@ F07:
   answer.partial: "По доступным интервалам ({usable} из {expected}) мощность не опускалась ниже модельной. За остальные интервалы данных недостаточно."
   deficit_kw: "{object} — максимальное отставание {value}"
 F08:
+  display.highlight: "peak"
   display.order: "missing empty peak event missing_previous changed equal growth"
   display.limit: "5"
   display.remaining: "И ещё {count}: полный список в показателях."
@@ -115,6 +122,7 @@ F08:
   text.peak_owner: " у турбины {device}"
   repeated_types: "{object} — типы повторяющихся остановок · {value}"
 F09:
+  display.highlight: "total"
   display.order: "missing empty total devices episode compared fleet_compared"
   display.limit: "5"
   display.remaining: "И ещё {count}: полный список в показателях."
@@ -149,6 +157,7 @@ F10:
   text.lower: "Заметное снижение давления при нагреве выявлено в {lower} из {count} проверенных эпизодов."
   pressure_delta: "{object} · {start} — изменение давления {value}"
 F11:
+  display.highlight: "hits"
   display.order: "missing hits empty excluded group"
   display.limit: "5"
   display.remaining: "И ещё {count}: полный список в показателях."
@@ -176,6 +185,7 @@ F12:
   text.empty: "В пригодных группах ({count}) заметного отставания не выявлено."
   sector_delta: "{object} · {context} — разность в секторе {value}"
 F13:
+  display.highlight: "difference"
   display.order: "meter_missing missing difference equal exports coverage"
   text.meter_missing: "Сверить нельзя: сетевой счётчик за этот период не передал ни одного значения отдачи."
   text.exports: "Турбины отдали {farm}, счётчик насчитал {meter}."

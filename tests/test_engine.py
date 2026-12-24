@@ -255,7 +255,8 @@ class EngineTests(unittest.TestCase):
         requested = [metric for batch in self.reads for metric in batch]
         self.assertEqual(len(requested), len(set(requested)))
         self.assertTrue(any('Цикл' in item.text for item in memory.findings))
-        self.assertTrue(any('F06' in item.text for item in memory.findings))
+        self.assertTrue(any(cyclic.goal('F06').title in item.text and 'F06' not in item.text
+                            for item in memory.findings))
 
     def test_outcomes(self) -> None:
         """Итог есть на каждый вопрос в порядке запроса, нехватка данных видна без текста."""

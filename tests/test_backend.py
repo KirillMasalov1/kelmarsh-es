@@ -158,7 +158,7 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         """Некорректный запрос не занимает место в очереди."""
         queue = AnalysisQueue()
         client = await self.client(queue)
-        for changes in ({'run_id': '1'}, {'goals': []}, {'mode': 'unknown'},
+        for changes in ({'workspace': 'unknown'}, {'run_id': '1'}, {'goals': []}, {'mode': 'unknown'},
                         {'goals': ['F02', 'F02']}, {'mode': 'comprehensive'}):
             response = await client.post(self.path, json=dict(self.payload, **changes))
             self.assertEqual(response.status_code, 422)
@@ -296,7 +296,8 @@ class FrontendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await client.get('/?demo')).content, page.content)
         self.assertEqual((await client.get('/demo.js')).status_code, 404)
         self.assertIn('text/html', page.headers['content-type'])
-        for fixed_text in ('только вид', '2022-01-01', '2050 кВт', '15.04.2016', 'Шесть турбин'):
+        self.assertIn('Проанализировать период', page.text)
+        for fixed_text in ('suggestions', 'только вид', '2022-01-01', '2050 кВт', '15.04.2016', 'Шесть турбин'):
             self.assertNotIn(fixed_text, page.text)
         for name in ('styles.css', 'state.js', 'views.js', 'scene.js', 'client.js', 'labels.js', 'monitor.js'):
             response = await client.get('/' + name)

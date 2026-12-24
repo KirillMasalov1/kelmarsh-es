@@ -91,16 +91,17 @@ class WorkingMemory:
                     self.current.confirmed.setdefault(fact.key, fact)
 
     def record(self, check: Check, reason: str, facts: tuple[Fact, ...] = (),
-               children: tuple[Check, ...] = (), *, limitation: bool = False) -> None:
+               children: tuple[Check, ...] = (), *, limitation: bool = False,
+               rule: Rule | None = None, outcome: str | None = None) -> None:
         """Записать переход между целями или причину остановки ветви.
 
         children связывает родительский вопрос с подцелями. При limitation
         причина также попадает в список ограничений итогового отчёта.
         """
-        rule = Rule(check.goal + '.route', '1', check.goal, (), (), ROUTING)
+        rule = rule or Rule(check.goal + '.route', '1', check.goal, (), (), ROUTING)
         decision_id = f'route:{len(self.decisions)}'
         self.decisions.append(Decision(
-            decision_id, check, rule, 'insufficient' if limitation else 'matched',
+            decision_id, check, rule, outcome or ('insufficient' if limitation else 'matched'),
             tuple(fact.id for fact in facts), reason, children,
         ))
         self.facts.update((fact.id, fact) for fact in facts)
@@ -186,7 +187,7 @@ class WorkingMemory:
             if evidence_by_hypothesis[hypothesis]:
                 self.findings.append(Finding(
                     check.scope, 'limitation',
-                    f'{hypothesis}. Есть основания за и против. Однозначный вывод невозможен.',
+                    'Есть основания за и против версии. Однозначный вывод невозможен.',
                     tuple(evidence_by_hypothesis[hypothesis]),
                 ))
 

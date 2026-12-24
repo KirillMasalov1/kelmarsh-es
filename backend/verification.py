@@ -7,10 +7,10 @@ from statistics import median
 from knowledge.definitions import Hypothesis
 
 from .calculations import TURBINE, Calculation, Channel
-from .domain import HypothesisEvidence, Period, Scope, Source, Verification
+from .domain import ContractError, HypothesisEvidence, Period, Property, Rule, Scope, Source, Verification
 from .features import STEP
 
-SOURCE = Source('Проверка версий', '1', 'docs/decisions/018-verification.md')
+SOURCE = Source('Критерии проверки версий', '1', 'knowledge/hypotheses/catalog.yaml')
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,63 +27,68 @@ class OperatingPoint:
     command: bool
 
 
-def check_stop(point: OperatingPoint) -> tuple[str, str]:
-    """Отличить состояние остановки от причины остановки и от пограничной метки."""
-    if point.power is None:
-        return 'insufficient', 'Нет пригодного измерения мощности.'
-    if point.stop in ('closed', 'aligned'):
-        if point.power > 0:
-            return 'conflict', 'Закрытый Stop покрывает метку, но измерена положительная мощность.'
-        if point.stop == 'aligned' and point.rotor == 0:
-            return 'confirmed', 'Подтверждена остановка ротора при закрытом Stop и отсутствии генерации.'
-        return 'supported', 'Закрытый Stop совпал с отсутствием генерации. Полной сверки нет.'
-    if point.stop == 'edge':
-        return 'insufficient', 'Stop пересекает только часть проверяемого окна.'
-    if point.power > 0 and point.rotor is not None and point.rotor > 0:
-        return 'against', 'Есть генерация и вращение. Краткую остановку внутри окна исключить нельзя.'
-    return 'insufficient', 'Нет закрытого Stop, покрывающего окно, или данных о вращении.'
+def judge(hypothesis: Hypothesis, signs: dict[str, bool]) -> tuple[str, str]:
+    """Применить первый критерий БЗ, которому соответствуют признаки метки."""
+    for criterion in hypothesis.criteria:
+        if all(signs.get(name) == value for name, value in criterion.signs):
+            return criterion.status, criterion.reason
+    raise ContractError(f'Для {hypothesis.id} нет подходящего критерия')
 
 
-def check_limit(point: OperatingPoint, tolerance: float) -> tuple[str, str]:
-    """Проверить ограничение записанной уставкой, не приписывая его оператору."""
+def stop_signs(point: OperatingPoint) -> dict[str, bool]:
+    """Подготовить признаки покрытия журналом, генерации и вращения."""
+    return {
+        'power_missing': point.power is None,
+        'covered': point.stop in ('closed', 'aligned'),
+        'generating': point.power is not None and point.power > 0,
+        'aligned': point.stop == 'aligned',
+        'rotor_stopped': point.rotor == 0,
+        'edge': point.stop == 'edge',
+        'rotating': point.rotor is not None and point.rotor > 0,
+    }
+
+
+def limit_signs(point: OperatingPoint, tolerance: float) -> dict[str, bool]:
+    """Сопоставить измеренную мощность с полосой допустимых значений уставки."""
     limit, reference, power = point.setpoint, point.potential, point.power
-    if limit is None or limit < 0 or reference is None or reference <= 0 or power is None:
-        return 'insufficient', 'Нужны пригодная уставка, мощность и положительный ориентир.'
-    recorded = point.command or (point.curtailed is not None and point.curtailed > 0)
-    if limit >= reference:
-        if recorded:
-            return 'conflict', 'Записано ограничение, но уставка не ниже ориентира.'
-        return 'refuted', 'Записанная уставка не ниже ориентира и не объясняет отставание.'
-    if point.stop != 'outside' or (point.downtime is not None and point.downtime > 0):
-        return 'unchecked', 'Есть признак простоя. Низкая уставка могла сопровождать остановку.'
-    if power > limit * (1 + tolerance):
-        return 'conflict', 'Мощность выше записанной уставки с учётом допуска.'
-    if power < limit * (1 - tolerance) or power < 0:
-        return 'against', 'Мощность ниже полосы уставки. Одной уставкой разрыв не объяснить.'
-    if not recorded:
-        return 'insufficient', 'Мощность близка к уставке, но нет записи об ограничении.'
-    return 'supported', 'Пониженная уставка совпала с мощностью в пределах допуска и признаком ограничения.'
+    missing = limit is None or limit < 0 or reference is None or reference <= 0 or power is None
+    return {
+        'inputs_missing': missing,
+        'recorded': point.command or (point.curtailed or 0) > 0,
+        'not_lower': not missing and limit >= reference,
+        'stop_present': point.stop != 'outside' or (point.downtime or 0) > 0,
+        'above': not missing and power > limit * (1 + tolerance),
+        'below': not missing and (power < limit * (1 - tolerance) or power < 0),
+    }
 
 
-def compare_power(point: OperatingPoint, sensors: tuple[float | None, float | None],
+def comparison_inputs(point: OperatingPoint) -> dict[str, bool]:
+    """Подготовить признаки применимости сравнения для критериев БЗ."""
+    return {
+        'stop_present': point.stop != 'outside' or (point.downtime or 0) > 0,
+        'recorded_limit': point.command or (point.curtailed or 0) > 0,
+        'no_generation': point.power is not None and point.power <= 0,
+        'lower_setpoint': (point.setpoint is not None and point.potential is not None
+                           and 0 <= point.setpoint < point.potential),
+        'missing': (None in (point.power, point.potential, point.setpoint, point.downtime,
+                             point.curtailed) or point.setpoint < 0),
+    }
+
+
+def needs_comparison(hypothesis: Hypothesis, signs: dict[str, bool]) -> bool:
+    """Определить, нужны ли данные аналогов для первого подходящего критерия."""
+    for criterion in hypothesis.criteria:
+        if any(name not in signs for name, _ in criterion.signs):
+            return True
+        if all(signs[name] == value for name, value in criterion.signs):
+            return False
+    return False
+
+
+def compare_power(power_kw: float | None, sensors: tuple[float | None, float | None],
                   peers: dict[str, dict[str, Channel]], index: int,
-                  speed_range: tuple[float, float]) -> tuple[tuple[str, str], tuple[str, str], str]:
-    """Сравнить с медианой машин той же высоты в каждой корзине S1 и S2.
-
-    Оба отбора используют одну метку. Различие состава групп при смене датчика
-    показывает чувствительность сравнения, но не неисправность датчика.
-    """
-    if (point.stop != 'outside' or (point.downtime is not None and point.downtime > 0)
-            or (point.curtailed is not None and point.curtailed > 0)
-            or point.command or (point.power is not None and point.power <= 0)
-            or (point.setpoint is not None and point.potential is not None
-                and 0 <= point.setpoint < point.potential)):
-        excluded = ('unchecked', 'Остановка, ограничение или отсутствие генерации мешают сравнению.')
-        return excluded, excluded, ''
-    if (point.power is None or point.potential is None or point.setpoint is None
-            or point.setpoint < 0 or point.downtime is None or point.curtailed is None):
-        missing = ('insufficient', 'Недостаточно данных о мощности, простое или ограничении.')
-        return missing, missing, ''
+                  speed_range: tuple[float, float]) -> tuple[dict[str, bool], str]:
+    """Сравнить мощность с медианой аналогов для каждого канала скорости ветра."""
     incomplete_pair = False
     deltas = []
     details = []
@@ -99,35 +104,30 @@ def compare_power(point: OperatingPoint, sensors: tuple[float | None, float | No
                     other = channels[TURBINE + f'wind_sensor_{3 - sensor}_ms'].values[index]
                     if other is None or not speed_range[0] <= other < speed_range[1]:
                         incomplete_pair = True
-        delta = point.power - median(matches.values()) if matches else None
+        delta = power_kw - median(matches.values()) if power_kw is not None and matches else None
         deltas.append(delta)
-        if delta is not None:
-            details.append(f'S{sensor} {speed:g} м/с, машины {", ".join(matches)}, Δ {delta:g} кВт')
+        if speed is None:
+            details.append(f'Датчик {sensor} — нет показания скорости ветра')
+        elif delta is None:
+            details.append(f'Датчик {sensor} — {speed:g} м/с. Сравнение недоступно')
         else:
-            details.append(f'S{sensor} без сравнения')
+            difference = 'совпадает с медианой'
+            if delta:
+                direction = 'ниже' if delta < 0 else 'выше'
+                difference = f'на {abs(delta):g} кВт {direction} медианы'
+            details.append(f'Датчик {sensor} — {speed:g} м/с. Мощность {difference} '
+                           f'работающих турбин при схожем ветре (№ {", № ".join(matches)})')
     first, second = deltas
-    unavailable = ('insufficient', 'Нет сопоставимой работающей машины или показаний ветра.')
-    if second is None:
-        performance = unavailable
-    elif second < 0:
-        performance = ('supported', 'Мощность ниже медианы работающих аналогов по второму датчику.')
-    else:
-        performance = ('against', 'На втором датчике отставания от медианы аналогов нет.')
-    if incomplete_pair:
-        wind = ('insufficient', 'У части аналогов нет второго пригодного канала ветра.')
-    elif first is None or second is None:
-        wind = unavailable
-    elif (first < 0) != (second < 0):
-        wind = ('supported', 'При смене канала ветра отставание от группы исчезает или появляется.')
-    elif first < 0:
-        wind = ('against', 'Отставание от аналогов сохраняется на обоих каналах.')
-    else:
-        wind = ('against', 'Оба канала дают сравнение без отставания от аналогов.')
-    return performance, wind, ', '.join(details)
+    return {
+        'second_available': second is not None,
+        'both_available': first is not None and second is not None,
+        'incomplete_pair': incomplete_pair,
+        'second_lag': second is not None and second < 0,
+        'changed': first is not None and second is not None and (first < 0) != (second < 0),
+    }, '. '.join(details)
 
 
-def verify(job: Calculation, hypotheses: tuple[Hypothesis, ...],
-           speed_range: tuple[float, float]) -> tuple[Verification, ...]:
+def verify(job: Calculation, hypotheses: tuple[Hypothesis, ...]) -> tuple[Verification, ...]:
     """Сверить каждое отклонение с версиями, сохранить счётчики и первый пример.
 
     Внутри версии группы непересекающиеся. Между версиями одна метка может
@@ -141,8 +141,10 @@ def verify(job: Calculation, hypotheses: tuple[Hypothesis, ...],
     channels = job.read(job.device, tuple(TURBINE + key for key in columns))
     values = [channels[TURBINE + key].values for key in columns]
     height = job.data.assets[job.device].get('height_m')
+    comparison_hypotheses = tuple(item for item in hypotheses
+                                  if item.verification in ('performance', 'wind'))
     peers = {}
-    if height and any(item.verification in ('performance', 'wind') for item in hypotheses):
+    if height and comparison_hypotheses:
         keys = tuple(TURBINE + key for key in ('power_kw', *columns[-2:]))
         for device in job.data.turbines:
             if device != job.device and job.data.assets[device].get('height_m') == height:
@@ -166,70 +168,99 @@ def verify(job: Calculation, hypotheses: tuple[Hypothesis, ...],
     job.sources[SOURCE] = None
     base_sources = dict(job.sources)
     tolerance = job.parameters['limit_tolerance']
+    speed_range = job.parameters['min_speed'], job.parameters['max_speed']
     counts = defaultdict(int)
     examples = {}
     for index, stop in windows.items():
         point = OperatingPoint(*(column[index] for column in values[:6]), stop, index in commands)
         sensors = (values[6][index], values[7][index])
-        performance, wind, comparison = compare_power(point, sensors, peers, index, speed_range)
-        checks = {'stop': check_stop(point), 'limit': check_limit(point, tolerance),
-                  'performance': performance, 'wind': wind}
+        comparison_signs = comparison_inputs(point)
+        comparison = ''
+        if any(needs_comparison(item, comparison_signs) for item in comparison_hypotheses):
+            paired_signs, comparison = compare_power(point.power, sensors, peers, index, speed_range)
+            comparison_signs.update(paired_signs)
+        signs = {'stop': stop_signs(point), 'limit': limit_signs(point, tolerance),
+                 'performance': comparison_signs, 'wind': comparison_signs}
         for item in hypotheses:
-            status, reason = checks[item.verification]
+            status, reason = judge(item, signs[item.verification])
             key = item.id, status, reason
             counts[key] += 1
             if key not in examples:
                 examples[key] = (index, point, comparison)
 
     results = []
+    decision_outcomes = {
+        'supported': 'matched', 'confirmed': 'matched', 'against': 'unmatched',
+        'refuted': 'unmatched', 'unchecked': 'unmatched', 'insufficient': 'insufficient',
+        'conflict': 'conflict',
+    }
     for item in hypotheses:
+        parameters = ()
+        if item.verification == 'limit':
+            parameters = (Property('limit_tolerance', tolerance, '1', SOURCE),)
+        rule = Rule(item.id, str(item.version), job.check.goal, (), parameters, SOURCE)
         for (name, status, reason), count in counts.items():
             if item.id != name:
                 continue
             index, point, comparison = examples[name, status, reason]
             moment = job.period.start + index * STEP
             example = Scope(job.device, Period(moment, moment + STEP))
-            measurements = describe(point, tolerance)
+            measurements = describe(point, tolerance, item.verification)
             job.sources = base_sources.copy()
             for event, source in records:
                 if event.start < moment + STEP and event.end > moment - STEP:
                     job.sources[source] = None
             if job.plan.operation == 'losses':
                 total = job.data.series[job.scope, TURBINE + 'lost_kwh'].values[index]
-                measurements += f' Недовыработка на метке {total:g} кВт·ч.'
+                measurements += f' Недовыработка за этот интервал {total:g} кВт·ч.'
             if comparison and item.verification in ('wind', 'performance'):
                 measurements += ' ' + comparison + '.'
             fact = job.metric('verified_windows', count, 'count', context=f'{name} · {reason}')
             job.memory.record(job.check, f'{item.statement}. {reason} Первый пример '
-                              f'{moment.isoformat()}. {measurements}', (fact,))
+                              f'{moment.isoformat()}. {measurements}', (fact,),
+                              rule=rule, outcome=decision_outcomes[status])
             decision_id = job.memory.decisions[-1].id
             if status in ('supported', 'confirmed', 'against', 'refuted'):
                 direction = 'support' if status in ('supported', 'confirmed') else 'against'
                 job.memory.testimony.append(HypothesisEvidence(name, direction, decision_id))
             action = item.next_step
             if status == 'conflict':
-                action = 'Сверьте время UTC, команды и показания мощности на спорных метках.'
+                action = 'Сверьте время записей в журнале с показаниями мощности за этот интервал.'
             elif status == 'insufficient':
-                action = 'Сначала проверьте покрытие каналов и полноту журнала по указанным меткам.'
+                action = 'Проверьте, есть ли за этот интервал показания датчиков и записи в журнале.'
             results.append(Verification(name, item.statement, status, count, example,
                                         reason, measurements, action, decision_id))
     windows.clear()
     return tuple(results)
 
 
-def describe(point: OperatingPoint, tolerance: float) -> str:
-    """Показать данные одной метки, сохраняя различие между нулём и пропуском."""
-    def value(number: float | None) -> str:
-        return 'нет данных' if number is None else f'{number:g}'
+def describe(point: OperatingPoint, tolerance: float, verification: str) -> str:
+    """Показать относящиеся к версии измерения одного интервала, включая пропуски."""
+    def reading(value: float | None, unit: str) -> str:
+        return 'нет данных' if value is None else f'{value:g} {unit}'
 
-    journal = {'closed': 'Stop покрывает окно', 'aligned': 'Stop согласован с измерениями',
-               'edge': 'частичное покрытие Stop', 'outside': 'нет покрытия закрытым Stop'}
-    return (f'{journal[point.stop]}. Мощность {value(point.power)} кВт, '
-            f'ориентир {value(point.potential)} кВт, '
-            f'уставка {value(point.setpoint)} кВт (допуск {tolerance:.0%}), '
-            f'ротор {value(point.rotor)} об/мин. Потери от ограничения {value(point.curtailed)} '
-            f'кВт·ч, простой {value(point.downtime)} кВт·ч. '
-            f'Запись Curtailment на весь интервал: {"есть" if point.command else "не найдена"}.')
+    power = f'Фактическая мощность — {reading(point.power, "кВт")}.'
+    journal = {
+        'closed': 'По журналу турбина стояла весь интервал.',
+        'aligned': 'Время остановки в журнале согласуется с измерениями.',
+        'edge': 'Запись об остановке охватывает лишь часть интервала.',
+        'outside': 'В журнале нет завершённой остановки на весь интервал.',
+    }
+    if verification == 'stop':
+        return (f'{journal[point.stop]} {power} '
+                f'Скорость вращения ротора — {reading(point.rotor, "об/мин")}.')
+    if verification == 'limit':
+        limit = reading(point.setpoint, 'кВт')
+        if point.setpoint is not None and point.setpoint >= 0:
+            limit += (f'. С учётом допуска {tolerance:.1%} сравнивали с диапазоном '
+                      f'от {point.setpoint * (1 - tolerance):g} '
+                      f'до {point.setpoint * (1 + tolerance):g} кВт')
+        command = 'есть' if point.command else 'не найдена'
+        return (f'{power} Ожидаемая мощность — {reading(point.potential, "кВт")}. '
+                f'Заданный предел — {limit}. Запись об ограничении на весь интервал {command}. '
+                f'Потери от ограничения — {reading(point.curtailed, "кВт·ч")}. '
+                f'{journal[point.stop]} Потери от простоя — {reading(point.downtime, "кВт·ч")}.')
+    return power
 
 
 def review_rules(job: Calculation, hypotheses: tuple[Hypothesis, ...],
@@ -256,8 +287,10 @@ def review_rules(job: Calculation, hypotheses: tuple[Hypothesis, ...],
                   'insufficient': 'insufficient', 'conflict': 'conflict'}[decision.outcome]
         if item.verification == 'OIL.01':
             unit = 'episode'
+            bound = next(prop.value for prop in decision.rule.parameters if prop.key == 'bound')
             change = next((fact.value for fact in facts if fact.key == 'F10.pressure_change'), None)
-            measurements = (f'Изменение медианы давления {change:+.1%} относительно предыдущего часа.'
+            measurements = (f'Изменение медианы давления {change:+.1%} относительно предыдущего часа. '
+                            f'Проверяли падение более чем на {abs(bound):.1%}.'
                             if change is not None else 'Нет сопоставимого исходного давления.')
         else:
             unit = 'comparison'

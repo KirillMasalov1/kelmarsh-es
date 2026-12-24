@@ -11,7 +11,7 @@ from backend.domain import Check, Fact, Metric, Period, Scope, Source
 from backend.engine import infer
 from backend.features import STEP
 from backend.postgres_facts import window_facts
-from backend.verification import OperatingPoint, check_limit, check_stop
+from backend.verification import OperatingPoint, judge, limit_signs, stop_signs
 from test_catalog import bundle, turbine
 
 START = datetime(2022, 1, 1, tzinfo=UTC)
@@ -22,22 +22,24 @@ class VerificationTests(unittest.TestCase):
     """Проверить смысл отрицательных результатов независимо от наличия пилотного признака."""
 
     def test_limit(self) -> None:
+        version = next(item for item in bundle().hypotheses if item.id == 'H_LIMIT')
         point = OperatingPoint(100, 120, 100, 12, 1, 0, 'outside', False)
         for actual, status in [(94, 'against'), (95, 'supported'), (105, 'supported'),
                                (106, 'conflict'), (None, 'insufficient')]:
-            self.assertEqual(check_limit(replace(point, power=actual), 0.05)[0], status)
-        self.assertEqual(check_limit(replace(point, stop='closed'), 0.05)[0], 'unchecked')
-        self.assertEqual(check_limit(replace(point, setpoint=None), 0.05)[0], 'insufficient')
-        self.assertEqual(check_limit(replace(point, setpoint=120), 0.05)[0], 'conflict')
-        self.assertEqual(check_limit(replace(point, setpoint=120, curtailed=0), 0.05)[0], 'refuted')
-        self.assertEqual(check_limit(replace(point, curtailed=None), 0.05)[0], 'insufficient')
+            self.assertEqual(judge(version, limit_signs(replace(point, power=actual), 0.05))[0], status)
+        self.assertEqual(judge(version, limit_signs(replace(point, stop='closed'), 0.05))[0], 'unchecked')
+        self.assertEqual(judge(version, limit_signs(replace(point, setpoint=None), 0.05))[0], 'insufficient')
+        self.assertEqual(judge(version, limit_signs(replace(point, setpoint=120), 0.05))[0], 'conflict')
+        self.assertEqual(judge(version, limit_signs(replace(point, setpoint=120, curtailed=0), 0.05))[0], 'refuted')
+        self.assertEqual(judge(version, limit_signs(replace(point, curtailed=None), 0.05))[0], 'insufficient')
 
     def test_stop(self) -> None:
+        version = next(item for item in bundle().hypotheses if item.id == 'H_STOP')
         point = OperatingPoint(0, 100, 100, 0, 0, 10, 'aligned', False)
-        self.assertEqual(check_stop(point)[0], 'confirmed')
-        self.assertEqual(check_stop(replace(point, rotor=None))[0], 'supported')
-        self.assertEqual(check_stop(replace(point, stop='edge'))[0], 'insufficient')
-        self.assertEqual(check_stop(replace(point, power=10))[0], 'conflict')
+        self.assertEqual(judge(version, stop_signs(point))[0], 'confirmed')
+        self.assertEqual(judge(version, stop_signs(replace(point, rotor=None)))[0], 'supported')
+        self.assertEqual(judge(version, stop_signs(replace(point, stop='edge')))[0], 'insufficient')
+        self.assertEqual(judge(version, stop_signs(replace(point, power=10)))[0], 'conflict')
 
     def test_pressure(self) -> None:
         """Порог снижения строгий, пропуск при нагреве не равен стабильности."""
@@ -64,6 +66,18 @@ class VerificationTests(unittest.TestCase):
             linked = [item for item in combined.outcomes[0].verifications
                       if item.hypothesis == 'H_PRESSURE']
             self.assertEqual(tuple(linked), combined.outcomes[1].verifications)
+            refinement, = [item for item in combined.outcomes[0].verifications
+                           if item.hypothesis == 'H_LUBRICATION_PRESSURE']
+            self.assertEqual(refinement.status, expected)
+            self.assertNotIn('OIL.01', refinement.reason)
+            if after is not None:
+                self.assertIn('15.0%', refinement.measurements)
+            self.assertEqual(refinement.example, linked[0].example)
+            decisions = {item.id: item for item in combined.decisions}
+            self.assertEqual(decisions[refinement.decision_id].evidence,
+                             decisions[linked[0].decision_id].evidence)
+            self.assertEqual(decisions[refinement.decision_id].follow_up, (check,))
+
             review, = memory.outcomes[0].verifications
             self.assertEqual(review.status, expected)
             self.assertEqual(review.example.period.start, START + 6 * STEP)
@@ -130,4 +144,20 @@ class VerificationTests(unittest.TestCase):
                                  if row.hypothesis == hypothesis), 2)
         wind = [row for row in outcome.verifications if row.hypothesis == 'H_WIND']
         self.assertEqual([row.status for row in wind], ['supported', 'insufficient'])
-        self.assertIn('Δ -10 кВт', wind[0].measurements)
+        self.assertIn('на 10 кВт ниже', wind[0].measurements)
+        self.assertIn("Датчик 1", wind[0].measurements)
+        self.assertNotIn("допуск", wind[0].measurements)
+        self.assertIn("нет показания", wind[1].measurements)
+        stop = next(row for row in outcome.verifications if row.hypothesis == "H_STOP")
+        self.assertNotIn("уставка", stop.measurements)
+        self.assertIn("об/мин", stop.measurements)
+
+        # Границы отдельного сценария F11 не меняют общую ветровую проверку F02.
+        knowledge = bundle()
+        execution = tuple(replace(plan, parameters=(('min_speed', 7), ('max_speed', 15)))
+                          if plan.goal == 'F11' else plan for plan in knowledge.execution)
+        changed = replace(knowledge, execution=execution)
+        revised = build_catalog(changed, tuple(turbine(str(i)) for i in range(1, 4)))
+        revised_outcome, = infer((check,), revised, read).outcomes
+        self.assertEqual([row.status for row in revised_outcome.verifications
+                          if row.hypothesis == 'H_WIND'], ['supported', 'insufficient'])

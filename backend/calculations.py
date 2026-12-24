@@ -1,7 +1,7 @@
 """Явный реестр предметных операций и общий доступ к рядам одного снимка."""
 
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from math import fsum
@@ -55,6 +55,15 @@ class Channel:
         return (QUALITY_VALUES[code] for code in self.quality_codes)
 
 
+@dataclass(frozen=True, slots=True)
+class LossAttribution:
+    """Основания F02 для повторного расчёта на подвыборке той же машины."""
+
+    stopped: set[int]
+    order: tuple[str, ...]
+    limit_tolerance: float
+
+
 class Snapshot:
     """Переиспользовать измерения, паспорта и журнал только внутри одной экспертизы."""
 
@@ -76,6 +85,7 @@ class Snapshot:
         self.hot_runs: dict[Scope, list[list[datetime]]] = {}
         self.wind_pairs: dict[Scope, dict[tuple[str, int], list[tuple[float, int]]]] = {}
         self.repeats: dict[Scope, int] = {}
+        self.loss_attributions: dict[Scope, LossAttribution] = {}
 
     def journal(self, scope: Scope) -> tuple[tuple[Event, Source], ...]:
         """Один запрос событий для всех проверок машины и периода."""
@@ -349,34 +359,46 @@ def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:
     return matched
 
 
-def loss_attribution(job: Calculation, stopped: set[int], positive_kwh: float,
-                     coverage: Coverage, quality: Quality) -> None:
-    """Разложить недовыработку по наблюдаемым признакам и применить правила о долях.
+def _attributed_losses(job: Calculation, device: str, attribution: LossAttribution,
+                       indices: Iterable[int] | None = None) -> dict[str, float]:
+    """Суммировать положительный Total по первому признаку в порядке из БЗ.
 
-    Предикаты вычисляются по измерениям. Первый подходящий признак в порядке
-    из БЗ получает весь положительный Total интервала.
+    Без списка меток используется весь период. Переданные индексы указывают
+    на ту же сетку UTC и позволяют пересчитать суммы на общей выборке.
     """
-    tolerance = job.parameters['limit_tolerance']
     names = ('power_kw', 'potential_kw', 'setpoint_kw', 'downtime_kwh', 'curtailment_kwh',
              'performance_kwh')
-    channels = job.read(job.device, tuple(TURBINE + name for name in names))
+    channels = job.read(device, (TOTAL_LOSS_CHANNEL, *(TURBINE + name for name in names)))
     power, potential, setpoint, downtime, curtailment, performance = (
         channels[TURBINE + name].values for name in names)
-    order = job.plan.attribution_order
+    order = attribution.order
     groups = dict.fromkeys((*order, 'unexplained'), 0.0)
-    for index, total in enumerate(job.data.series[job.scope, TOTAL_LOSS_CHANNEL].values):
+    totals = channels[TOTAL_LOSS_CHANNEL].values
+    selected_indices = range(len(totals)) if indices is None else indices
+    for index in selected_indices:
+        total = totals[index]
         if total is None or total <= 0:
             continue
         actual, reference, limit = power[index], potential[index], setpoint[index]
         signs = {
-            'stop': index in stopped,
+            'stop': index in attribution.stopped,
             'limit': (None not in (actual, reference, limit) and (curtailment[index] or 0) > 0
-                      and limit < reference and actual <= limit * (1 + tolerance)),
+                      and limit < reference and actual <= limit * (1 + attribution.limit_tolerance)),
             'lagging': (downtime[index] == 0 and curtailment[index] == 0
                         and (performance[index] or 0) > 0),
         }
         group = next((name for name in order if signs[name]), 'unexplained')
         groups[group] += total
+    return groups
+
+
+def loss_attribution(job: Calculation, stopped: set[int], positive_kwh: float,
+                     coverage: Coverage, quality: Quality) -> None:
+    """Сохранить разбивку F02 и применить правила о долях недовыработки."""
+    attribution = LossAttribution(stopped, job.plan.attribution_order,
+                                  job.parameters['limit_tolerance'])
+    job.data.loss_attributions[job.scope] = attribution
+    groups = _attributed_losses(job, job.device, attribution)
 
     for name, value in groups.items():
         job.metric(f'{name}_kwh', value, 'kWh', coverage=coverage, quality=quality)
@@ -671,43 +693,68 @@ def repeats(job: Calculation) -> None:
     job.metric('repeated_types', repeated_types, 'count')
 
 
+def _device_ranks(totals: dict[str, float]) -> dict[str, int]:
+    """Упорядочить машины по убыванию; одинаковым значениям дать одинаковое место."""
+    ranks = {}
+    previous = None
+    rank = 0
+    for position, device in enumerate(sorted(totals, key=totals.__getitem__, reverse=True), 1):
+        if totals[device] != previous:
+            rank = position
+            previous = totals[device]
+        ranks[device] = rank
+    return ranks
+
+
 def priorities(job: Calculation) -> None:
-    """Сравнить рейтинг по известным и общим окнам отдельно от повторяемости Stop."""
+    """Сопоставить недовыработку на общих метках и отдельно оценить повторы Stop."""
     devices = job.data.turbines
     losses_by_device = {device: job.read(device, job.channels)[TOTAL_LOSS_CHANNEL].values
                         for device in devices}
-    totals = {}
-    shared = dict.fromkeys(devices, 0.0)
-    for device, values in losses_by_device.items():
-        if any(value is not None for value in values):
-            totals[device] = fsum(max(value, 0) for value in values if value is not None)
+    totals = {
+        device: fsum(max(value, 0) for value in values if value is not None)
+        for device, values in losses_by_device.items() if any(value is not None for value in values)
+    }
+    common_indices = [index for index, row in enumerate(zip(*losses_by_device.values()))
+                      if None not in row]
 
-    common = 0
-    for row in zip(*losses_by_device.values()):
-        if None not in row:
-            common += 1
-            for device, value in zip(devices, row):
-                shared[device] += max(value, 0)
-
-    job.metric('common', common, 'count')
+    job.metric('common', len(common_indices), 'count')
     changes = overlap = None
-    if common:
-        original_order = sorted(totals, key=totals.get, reverse=True)
-        common_order = sorted(shared, key=shared.get, reverse=True)
-        changes = sum(left != right for left, right in zip(original_order, common_order))
-        for rank, device in enumerate(common_order, 1):
+    energy_leaders = []
+    if common_indices:
+        shared = {device: fsum(max(values[index], 0) for index in common_indices)
+                  for device, values in losses_by_device.items()}
+        original_ranks = _device_ranks(totals)
+        common_ranks = _device_ranks(shared)
+        changes = sum(common_ranks[device] != original_ranks[device] for device in devices)
+        for device, rank in common_ranks.items():
             job.metric('common_rank', rank, 'count', context=device)
             job.metric('common_kwh', shared[device], 'kWh', context=device)
-        for rank, device in enumerate(original_order, 1):
+        for device, rank in original_ranks.items():
             job.metric('loss_rank', rank, 'count', context=device)
 
+        energy_leaders = [device for device, rank in common_ranks.items()
+                          if rank == 1 and shared[device] > 0]
+        if len(energy_leaders) == 1:
+            leader, = energy_leaders
+            attribution = job.data.loss_attributions.get(Scope(leader, job.period))
+            if attribution is not None:
+                job.sources.update(dict.fromkeys(
+                    source for event, source in job.data.journal(Scope(leader, job.period))
+                    if event.device == leader and event.status == 'Stop'
+                ))
+                groups = _attributed_losses(job, leader, attribution, common_indices)
+                for group, energy_kwh in groups.items():
+                    job.metric('leader_group_kwh', energy_kwh, 'kWh', context=group)
+
     frequencies = {device: job.data.repeats.get(Scope(device, job.period)) for device in devices}
-    if frequencies and None not in frequencies.values() and max(frequencies.values()) > 0:
-        for rank, device in enumerate(sorted(frequencies, key=frequencies.get, reverse=True), 1):
-            job.metric('repeat_rank', rank, 'count', context=device)
-        if len(totals) == len(devices):
-            overlap = sum(totals[device] == max(totals.values()) and
-                          frequencies[device] == max(frequencies.values()) for device in devices)
+    if frequencies and None not in frequencies.values():
+        repeat_ranks = _device_ranks(frequencies)
+        if max(frequencies.values()) > 0:
+            for device, rank in repeat_ranks.items():
+                job.metric('repeat_rank', rank, 'count', context=device)
+            if energy_leaders:
+                overlap = sum(repeat_ranks[device] == 1 for device in energy_leaders)
 
     job.apply(job.metric('rank_changes', changes, 'count'),
               job.metric('shared_leaders', overlap, 'count'))
@@ -912,13 +959,13 @@ OPERATIONS = {
                  'absolute_residual_kwh', 'deviations', 'stop_intervals', 'verified_windows',
                  'stop_kwh', 'limit_kwh', 'lagging_kwh', 'unexplained_kwh',
                  'stop_share', 'limit_share', 'lagging_share', 'unexplained_share'),
-        ('limit_tolerance',),
+        ('limit_tolerance', 'min_speed', 'max_speed'),
         summable=('positive_kwh', 'negative_kwh', 'balance_kwh',
                   'stop_kwh', 'limit_kwh', 'lagging_kwh', 'unexplained_kwh'),
     ),
     'priorities': Operation(
         priorities, ('common', 'common_rank', 'common_kwh', 'loss_rank', 'repeat_rank', 'rank_changes',
-                     'shared_leaders'),
+                     'shared_leaders', 'leader_group_kwh'),
     ),
     'timeline': Operation(
         timeline, ('open_stops', 'unknown_ends', 'records', 'status_records', 'first', 'last',
@@ -933,7 +980,8 @@ OPERATIONS = {
     ),
     'low_power': Operation(
         low_power, ('deficit_kw', 'deficit_at', 'intervals', 'deviations', 'stop_intervals',
-                    'lag_seconds', 'episode_kwh', 'verified_windows'), ('load_fraction', 'limit_tolerance'),
+                    'lag_seconds', 'episode_kwh', 'verified_windows'),
+        ('load_fraction', 'limit_tolerance', 'min_speed', 'max_speed'),
         covered=('deficit_kw',),
     ),
     'repeats': Operation(
@@ -1014,7 +1062,7 @@ def validate_operations(bundle: Bundle) -> None:
                 if template != 'association':
                     raise ContractError(f'Неизвестный вид итога {plan.goal}')
                 continue
-            if slot in ('display.order', 'display.limit', 'display.remaining'):
+            if slot in ('display.order', 'display.highlight', 'display.limit', 'display.remaining'):
                 continue
             if slot in ('display.monthly', 'display.fields'):
                 if not set(template.split()).issubset(slots):
@@ -1063,5 +1111,5 @@ def validate_operations(bundle: Bundle) -> None:
                         for item in production.rule.parameters if item.key == 'sample']
             if len(minimums) != 1 or minimums[0] <= 0 or int(minimums[0]) != minimums[0]:
                 raise ContractError(f'Требуется один порог размера выборки {plan.goal}')
-        if plan.operation == 'wind_bins' and parameters['min_speed'] >= parameters['max_speed']:
+        if 'min_speed' in parameters and parameters['min_speed'] >= parameters['max_speed']:
             raise ContractError('Пустой диапазон скоростей ветра')

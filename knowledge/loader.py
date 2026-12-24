@@ -46,6 +46,7 @@ _TEXT_FIELDS = {
         'ordering': 'items',
         'repeats': 'devices count',
         'changed': '',
+        'no_loss': '', 'tied': 'devices energy',
     },
     'timeline': {
         'missing': '', 'total': 'records first last',
@@ -129,6 +130,9 @@ def _templates(records: dict) -> tuple[tuple[str, str], ...]:
         if formatter in ('losses', 'low_power'):
             sections.update(('missing', 'no_deviation', 'partial', 'cause'))
         order = nonempty_text(records.get('display.order')).split()
+        if 'display.highlight' in records:
+            highlighted = nonempty_text(records['display.highlight']).split()
+            require(set(highlighted) <= sections, f'Неизвестный раздел обзора {formatter}')
         require(len(order) == len(sections) and set(order) == sections,
                 f'Неполный или повторяющийся порядок ответа {formatter}')
         if formatter in ('stops', 'communication', 'repeats', 'temperature',
@@ -369,7 +373,11 @@ def _build(root: Path, manifest: dict, source: Source) -> Bundle:
             continue
         owners = [plan for plan in execution if item.id in hypotheses_by_goal[plan.goal]]
         for plan in owners:
-            if '.' in item.verification:
+            if item.verification == 'refinement':
+                require(plan.supplement is not None
+                        and item.from_review in hypotheses_by_goal[plan.supplement[0]],
+                        f'Нет источника уточнения для {item.id}')
+            elif '.' in item.verification:
                 require(not plan.explanation and any(
                     production.rule.id == item.verification and production.rule.goal == plan.goal
                     for production in productions

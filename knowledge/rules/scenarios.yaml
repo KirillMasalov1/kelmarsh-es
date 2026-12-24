@@ -102,7 +102,7 @@ rules:
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Возможность сверить известный Total».}
   - id: PRIORITY.01
-    version: "3"
+    version: "4"
     goal: F03
     description: Чувствительность приоритетов к покрытию
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -119,7 +119,7 @@ rules:
             text: "Порядок турбин зависит от пропусков в данных: на общих интервалах он другой."
         - finding:
             kind: recommendation
-            text: "Выбирайте очередь по общим интервалам: там все турбины в равных условиях."
+            text: "Выбирайте очередь по интервалам с известным Total у каждой турбины."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Чувствительность приоритетов к покрытию».}
@@ -222,7 +222,7 @@ rules:
       conflict:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Разные окончания группового события».}
   - id: POWER.01
-    version: "4"
+    version: "5"
     goal: F07
     description: Уставка ниже ориентира при отставании
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -239,7 +239,7 @@ rules:
         - evidence: {hypothesis: H_LIMIT, direction: support}
         - finding:
             kind: recommendation
-            text: "Часть времени мощность ограничивала уставка. Выясните, кто её задал и на какой срок."
+            text: "На части меток мощность и уставка ниже модельного ориентира. Сопоставьте мощность с уставкой и проверьте журнал ограничений."
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Недостаточно данных для проверки «Уставка ниже ориентира при отставании».}
@@ -471,7 +471,7 @@ rules:
         - finding: {kind: limitation, text: Противоречивые основания проверки «Частичное покрытие канала».}
 
   - id: PRIORITY.02
-    version: "2"
+    version: "3"
     goal: F03
     description: Разные лидеры по недовыработке и повторам Stop
     source: {name: Kelmarsh ES, version: "1", locator: docs/stage8.md}
@@ -485,7 +485,7 @@ rules:
       matched:
         - finding:
             kind: recommendation
-            text: Больше всего теряет одна турбина, а повторяющихся остановок больше у другой. Разберите их отдельно.
+            text: Лидеры по недовыработке на общих метках и по повторяющимся остановкам различаются. Разберите эти приоритеты отдельно.
       unmatched: []
       insufficient:
         - finding: {kind: limitation, text: Нет двух сопоставимых очередей для проверки приоритета.}

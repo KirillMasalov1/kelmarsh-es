@@ -50,7 +50,13 @@ const SVG = `<svg viewBox="0 0 1440 620" style="position: absolute; inset: 0; wi
 /* Вставить пейзаж под подписи турбин и перерисовывать камеру при смене размера окна. */
 export function mountScene(assets, selected, select) {
   const turbines = assets.filter((asset) => asset.passport);
-  $('farmSummary').textContent = 'Турбин в парке · ' + turbines.length;
+  const models = new Set(turbines.map(({ passport }) =>
+    [passport.manufacturer, passport.model].filter(Boolean).join(' ')));
+  const model = models.size === 1 ? [...models][0] : '';
+  const form = new Intl.PluralRules('ru').select(turbines.length);
+  const unit = { one: 'турбина', few: 'турбины', many: 'турбин' }[form];
+  const equipment = [turbines.length, unit, model].filter(value => value !== '').join(' ');
+  $('farmSummary').textContent = `Ветропарк в графстве Нортгемптоншир · ${equipment}`;
   const camera = $('cam');
   camera.insertAdjacentHTML('afterbegin', SVG);
   const positions = [...camera.querySelectorAll('[data-turbine]')]

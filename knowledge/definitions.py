@@ -70,6 +70,15 @@ class Alternative:
 
 
 @dataclass(frozen=True, slots=True)
+class EvidenceCriterion:
+    """Первое подходящее условие определяет оценку одной метки."""
+
+    signs: tuple[tuple[str, bool], ...]
+    status: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class Hypothesis:
     """Переиспользуемая версия объяснения без состояния конкретного запуска."""
 
@@ -83,6 +92,14 @@ class Hypothesis:
     verification: str = ''
     next_step: str = ''
     messages: tuple[str, ...] = ()
+    role: str = 'observation'
+    criteria: tuple[EvidenceCriterion, ...] = ()
+    from_review: str | None = None
+    comparison: tuple[str, float] | None = None
+    mismatch: Literal['against', 'conflict'] = 'against'
+    missing_step: str | None = None
+    comparison_unit: str | None = None
+    highlight: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +116,10 @@ class Goal:
     version: int = 1
     # Для кого вопрос показывается в интерфейсе. Это не права доступа.
     audience: tuple[str, ...] = ()
+    direction: str | None = None
+    question: str | None = None
+    tool: str | None = None
+    companions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -102,19 +102,24 @@ class Catalog:
             chain.append(parents[0].target)
         return tuple(chain)
 
-    def checks(self, scope: Scope, mode: Mode) -> tuple[Check, ...]:
-        """Перечислить доступные начальные проверки для объекта и периода.
+    def checks(
+        self, scope: Scope, mode: Mode, workspace: str | None = None,
+    ) -> tuple[Check, ...]:
+        """Выбрать корни по классу объекта и режиму в порядке каталога.
 
-        Целевой режим допускает цели с входом both и targeted, комплексный
-        только both. Внутренние цели запускаются из следующих проверок.
-        Порядок совпадает с каталогом целей.
+        Без рабочего пространства обзор объединяет оба набора. Для прямого
+        запроса доступны все публичные цели независимо от окна интерфейса.
         """
-        chain = set(self.classes(scope.object_id))
-        entries = {'both'} if mode == Mode.COMPREHENSIVE else {'both', 'targeted'}
-        return tuple(
-            Check(goal.id, scope) for goal in self.bundle.goals
-            if goal.entry in entries and not chain.isdisjoint(goal.classes)
-        )
+        classes = set(self.classes(scope.object_id))
+        checks = []
+        for goal in self.bundle.goals:
+            if goal.entry == 'internal' or classes.isdisjoint(goal.classes):
+                continue
+            if mode == Mode.COMPREHENSIVE:
+                if goal.entry != 'both' or (workspace and workspace not in goal.audience):
+                    continue
+            checks.append(Check(goal.id, scope))
+        return tuple(checks)
 
     def goal(self, goal_id: str) -> Goal:
         """Получить описание цели из общего индекса планировщика и отбора правил."""
@@ -155,8 +160,13 @@ class Catalog:
         Raises:
             ContractError: объект отсутствует в каталоге.
         """
-        goals = (self.goal(check.goal) for check in self.checks(scope, Mode.TARGETED))
-        return tuple(Option(goal.id, goal.title, goal.audience) for goal in goals)
+        available = {check.goal: self.goal(check.goal)
+                     for check in self.checks(scope, Mode.TARGETED)}
+        return tuple(
+            Option(goal.id, goal.title, goal.audience, goal.direction, goal.question, goal.tool,
+                   tuple(name for name in goal.companions if name in available), goal.entry == 'both')
+            for goal in available.values()
+        )
 
     def measured(self, object_id: str) -> tuple[str, tuple[Option, ...]]:
         """Найти устройство с измерениями и каналы объекта для графиков.

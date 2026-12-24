@@ -238,15 +238,21 @@ def _losses(data: OutcomeFacts) -> list[AnswerRow]:
 def _priorities(data: OutcomeFacts) -> list[AnswerRow]:
     """F03. С какой машины начать и почему."""
     totals = {fact.context: fact.value for fact in data.rows('common_kwh')}
-    order = [fact.context for fact in sorted(data.rows('common_rank'), key=lambda fact: fact.value)]
-    if not order:
-        return [row('missing')]
-    first = order[0]
-    loss = row('leader_loss', energy=format_as('energy', totals[first])) if first in totals else ''
-    lines = [row('leader', device=first, loss=loss)]
-    lines.append(row('ordering', items=format_as('join', ', ', *(
-        format_as('pattern', '{} ({})', device, format_as('energy', totals[device]))
-        if device in totals else device for device in order))))
+    ranks = sorted(data.rows('common_rank'), key=lambda fact: (fact.value, fact.context))
+    if not ranks:
+        lines = [row('missing')]
+    elif not any(totals.values()):
+        lines = [row('no_loss')]
+    else:
+        leaders = [fact.context for fact in ranks if fact.value == 1]
+        energy = format_as('energy', totals[leaders[0]])
+        if len(leaders) == 1:
+            lines = [row('leader', device=leaders[0], loss=row('leader_loss', energy=energy))]
+        else:
+            lines = [row('tied', devices=', '.join(leaders), energy=energy)]
+        items = (format_as('pattern', '{} ({})', fact.context,
+                           format_as('energy', totals[fact.context])) for fact in ranks)
+        lines.append(row('ordering', items=format_as('join', ', ', *items)))
     repeats = {fact.scope.object_id: fact.value for fact in data.memory.facts
                if fact.key == 'F08.repeated_types' and fact.value}
     if repeats:

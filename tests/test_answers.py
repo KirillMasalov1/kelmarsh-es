@@ -104,6 +104,7 @@ class AnswerTests(unittest.TestCase):
                     outcome = explain(Analysis(request, (SOURCE,), memory)).outcomes[0]
                     self.assertEqual(outcome.cause == 'no_deviation', count == 6)
                     self.assertIn(expected, outcome.answer[0])
+                    self.assertFalse(outcome.highlighted)
                     if count == 1:
                         self.assertIn('1 из 6', outcome.answer[0])
 

@@ -58,13 +58,15 @@ class MvpTests(unittest.TestCase):
         cls.server.wait(timeout=30)
 
     def analyse(
-        self, object_id: str, start: str, end: str, goal: str | tuple[str, ...] = 'F02',
+        self, object_id: str, start: str, end: str, goal: str | tuple[str, ...] | None = 'F02',
+        workspace: str | None = None,
     ) -> dict:
         """Поставить задачу и дождаться конечного статуса."""
         run_id = str(uuid4())
         response = self.http.post('/v1/analyses', json={
-            'run_id': run_id, 'mode': 'targeted',
-            'goals': [goal] if isinstance(goal, str) else list(goal),
+            'workspace': workspace,
+            'run_id': run_id, 'mode': 'comprehensive' if goal is None else 'targeted',
+            'goals': [goal] if isinstance(goal, str) else list(goal or ()),
             'scope': {'object_id': object_id, 'period': {'start': start, 'end': end}},
         })
         self.assertEqual(response.status_code, 202, response.text)
@@ -134,6 +136,43 @@ class MvpTests(unittest.TestCase):
                     )
                 checked.update(goals)
         self.assertEqual(checked, expected)
+
+    def test_comprehensive_analysis(self) -> None:
+        """Комплексный режим выполняет направления БЗ и сохраняет проверки качества."""
+        start = '2022-01-01T00:00:00Z'
+        end = '2022-01-02T00:00:00Z'
+        status = self.analyse('1', start, end, None)
+        self.assertEqual(status['status'], 'completed', status['error'])
+        report = status['report']
+        self.assertEqual({item['check']['goal'] for item in report['outcomes']},
+                         {'F01', 'F02', 'F04', 'F05', 'F06', 'F07', 'F08', 'F09', 'F11', 'F14'})
+        self.assertIn('F14', {item['check']['goal'] for item in report['decisions']})
+        decisions = {item['id']: item for item in report['decisions']}
+        for goal in ('F02', 'F07'):
+            outcome = next(item for item in report['outcomes'] if item['check']['goal'] == goal)
+            diagnostic = [item for item in outcome['verifications'] if item['role'] == 'diagnostic']
+            self.assertTrue(diagnostic)
+            for item in diagnostic:
+                self.assertEqual(decisions[item['decision_id']]['rule']['id'], item['hypothesis'])
+            self.assertTrue(any(child['goal'] == 'F14' for item in report['decisions']
+                                if item['check']['goal'] == goal for child in item['follow_up']))
+
+
+    def test_gearbox_refinement(self) -> None:
+        """Проверка давления уточняет результат F09 для реального эпизода нагрева."""
+        status = self.analyse('1', '2022-12-17T00:00:00Z', '2022-12-18T00:00:00Z', 'F09')
+        self.assertEqual(status['status'], 'completed', status['error'])
+        report = status['report']
+        reviews = report['outcomes'][0]['verifications']
+        refinement, = [item for item in reviews if item['hypothesis'] == 'H_LUBRICATION_PRESSURE'
+                       and item['status'] == 'supported']
+        self.assertEqual(refinement['example']['period']['start'], '2022-12-17T10:20:00Z')
+        pressure, = [item for item in reviews if item['hypothesis'] == 'H_PRESSURE'
+                     and item['example'] == refinement['example']]
+        decisions = {item['id']: item for item in report['decisions']}
+        decision = decisions[refinement['decision_id']]
+        self.assertEqual(decision['evidence'], decisions[pressure['decision_id']]['evidence'])
+        self.assertEqual([child['goal'] for child in decision['follow_up']], ['F10'])
 
     def test_fleet_power(self) -> None:
         """Сопоставить групповую выборку с рядом турбины на тех же метках."""
@@ -211,3 +250,64 @@ class MvpTests(unittest.TestCase):
         """Неизвестный объект завершает задачу ошибкой invalid."""
         status = self.analyse('7', '2022-01-01T00:00:00Z', '2022-01-02T00:00:00Z')
         self.assertEqual((status['status'], status['error']['code']), ('failed', 'invalid'))
+
+    def test_workspace(self) -> None:
+        """Проверить все карточки, их совместный запуск и области результатов."""
+        period = {'start': '2022-01-01T00:00:00Z', 'end': '2022-01-08T00:00:00Z'}
+        visited = set()
+        for device in ('1', 'farm/kelmarsh'):
+            options = self.http.get('/v1/goals', params=dict(period, object_id=device)).json()
+            for option in options:
+                if not option['question'] or option['id'] in visited:
+                    continue
+                goals = (option['id'], *option['companions'])
+                with self.subTest(device=device, goals=goals):
+                    response = self.analyse(device, **period, goal=goals)
+                    self.assertEqual(response['status'], 'completed', response['error'])
+                    outcomes = response['report']['outcomes']
+                    self.assertEqual(tuple(item['check']['goal'] for item in outcomes), goals)
+                    self.assertTrue(all(item['check']['scope']['object_id'] == device for item in outcomes))
+                    visited.add(option['id'])
+        self.assertEqual(len(visited), 10)
+
+    def test_period_workspaces(self) -> None:
+        """Сравнить наблюдения обзора с целевыми ответами на тех же данных."""
+        start = '2022-01-01T00:00:00Z'
+        end = '2022-02-01T00:00:00Z'
+        for workspace, goals, selected in (
+            ('mechanic', ['F04', 'F05', 'F06', 'F07', 'F08', 'F09', 'F14'], 'F09'),
+            ('analyst', ['F01', 'F02', 'F11', 'F14'], 'F02'),
+        ):
+            report = self.analyse('1', start, end, None, workspace)['report']
+            outcomes = {item['check']['goal']: item for item in report['outcomes']}
+            self.assertEqual(list(outcomes), goals)
+            self.assertTrue(outcomes[selected]['highlighted'])
+            self.assertFalse(outcomes['F14']['highlighted'])
+            self.assertTrue(any(item['highlighted'] for item in outcomes['F14']['verifications']))
+            direct = self.analyse('1', start, end, selected)['report']['outcomes'][0]
+            self.assertEqual(outcomes[selected]['answer'], direct['answer'])
+            for outcome in outcomes.values():
+                for review in outcome['verifications']:
+                    if review['highlighted']:
+                        self.assertIn(review['status'], ('confirmed', 'supported'))
+                        self.assertNotEqual(review['hypothesis'], 'H_STOP_POWER')
+
+        empty = self.analyse('1', '1990-01-01T00:00:00Z', '1990-01-02T00:00:00Z',
+                             None, 'mechanic')['report']
+        for outcome in empty['outcomes']:
+            self.assertFalse(outcome['highlighted'])
+            self.assertFalse(any(review['highlighted'] for review in outcome['verifications']))
+
+    def test_tools(self) -> None:
+        """Проверить фильтр журнала, ошибку, применимость и пустой период."""
+        params = {'object_id': '1', 'start': '2022-01-01T00:00:00Z', 'end': '2022-02-01T00:00:00Z'}
+        page = self.http.get('/v1/journal', params=dict(params, search='Stop')).raise_for_status().json()
+        self.assertTrue(page['entries'])
+        self.assertLessEqual(len(page['entries']), 30)
+        for entry in page['entries']:
+            self.assertEqual(entry['device'], '1')
+            self.assertIn('stop', ' '.join(str(entry[key]) for key in ('status', 'code', 'message')).lower())
+        self.assertEqual(self.http.get('/v1/journal', params=dict(params, page=-1)).status_code, 422)
+        self.assertEqual(self.http.get('/v1/suggestions', params=params).status_code, 404)
+        empty = dict(params, start='1990-01-01T00:00:00Z', end='1990-02-01T00:00:00Z')
+        self.assertEqual(self.http.get('/v1/journal', params=empty).json()['entries'], [])
