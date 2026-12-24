@@ -8,7 +8,7 @@ from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from types import UnionType
-from typing import Literal, get_args, get_origin, get_type_hints
+from typing import Literal, Union, get_args, get_origin, get_type_hints
 
 from backend import domain
 
@@ -29,7 +29,7 @@ def wire_type(annotation: object) -> str:
         return f'ReadonlyArray<{wire_type(arguments[0])}>'
     if origin is Literal:
         return ' | '.join(map(json.dumps, arguments))
-    if origin is UnionType:
+    if origin in (UnionType, Union):
         return ' | '.join(dict.fromkeys(map(wire_type, arguments)))
     if inspect.isclass(annotation) and issubclass(annotation, StrEnum):
         return ' | '.join(json.dumps(entry.value) for entry in annotation)
