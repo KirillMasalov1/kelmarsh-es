@@ -16,6 +16,7 @@ from .domain import (
 from .explanation import explain
 from .memory import Result, Status, Task, WorkingMemory
 from .postgres_facts import read_events, read_facts, read_snapshot
+from .ranking import rank_hypotheses
 from .verification import review_rules, verify
 from .scenario_checks import CHECKS, review_scenario
 
@@ -512,7 +513,7 @@ class _Search:
                 cause = 'supported'
             else:
                 cause = 'unconfirmed'
-        return Outcome(root, status.value, cause, verifications=reviews)
+        return Outcome(root, status.value, cause, verifications=rank_hypotheses(reviews))
 
 
 def infer(

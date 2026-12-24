@@ -699,7 +699,26 @@ def prepare_verdict(outcome: Outcome, *, association_summary: bool = False) -> t
                     AnswerRow('inspect_sources', 'inspect_sources'))
         return ()
 
-    main = min(reviews, key=_verification_order)
+    # Места в разных выборках несопоставимы. Для парка сохраняем сводку по статусам.
+    separate = len({(row.example.object_id, row.unit) for row in reviews if row.rank}) > 1
+
+    def priority(item: Verification) -> tuple[int, int, int]:
+        """Выбрать порядок вывода с учётом конфликтов и сопоставимости мест.
+
+        Args:
+            item: Группа результатов проверки одной версии.
+
+        Returns:
+            Ключ сортировки по конфликту, месту версии или статусу группы.
+        """
+        status, size = _verification_order(item)
+        if item.status == 'conflict':
+            return (0, status, size)
+        if not separate and item.rank and item.status in ('confirmed', 'supported'):
+            return (1, item.rank, status)
+        return (2, status, size)
+
+    main = min(reviews, key=priority)
     scoped = outcome.cause is not None or association_summary
     conclusion = None
     if outcome.cause == 'conflict' or outcome.status == 'conflict' or main.status == 'conflict':
@@ -707,7 +726,7 @@ def prepare_verdict(outcome: Outcome, *, association_summary: bool = False) -> t
     elif outcome.cause == 'confirmed':
         conclusion = 'confirmed'
     elif scoped:
-        if main.unit == 'interval' and main.status == 'confirmed':
+        if any(row.unit == 'interval' and row.status == 'confirmed' for row in reviews):
             conclusion = 'rotor_stopped'
         elif main.status == 'supported':
             conclusion = 'scoped_support' if main.unit == 'interval' else 'association'
@@ -720,8 +739,8 @@ def prepare_verdict(outcome: Outcome, *, association_summary: bool = False) -> t
     groups = defaultdict(list)
     for item in reviews:
         groups[item.hypothesis, item.unit].append(item)
-    for items in sorted(groups.values(), key=lambda items: min(map(_verification_order, items))):
-        chosen = min(items, key=_verification_order)
+    for items in sorted(groups.values(), key=lambda items: min(map(priority, items))):
+        chosen = min(items, key=priority)
         if chosen.status in ('insufficient', 'unchecked') and not scoped:
             values = (('statement', chosen.statement), ('reason', chosen.reason))
             lines.append(AnswerRow('unavailable', 'unavailable', values))
@@ -730,16 +749,13 @@ def prepare_verdict(outcome: Outcome, *, association_summary: bool = False) -> t
             values = (('reason', chosen.reason), ('measurements', chosen.measurements))
             lines.append(AnswerRow('example', 'example' if chosen.measurements else 'reason', values))
             continue
-        comparable = items if scoped else [
-            item for item in items if item.status not in ('insufficient', 'unchecked')
-        ]
-        total = sum(item.count for item in comparable)
-        count = sum(item.count for item in comparable if item.status == chosen.status and
+        total = sum(item.count for item in items)
+        count = sum(item.count for item in items if item.status == chosen.status and
                     (not scoped or item.reason == chosen.reason))
         values = (('reason', chosen.reason), ('unit', format_as('verification_unit', chosen.unit)),
                   ('count', count), ('total', total))
         lines.append(AnswerRow('counted', 'counted', values))
-        if len(comparable) < len(items):
+        if not scoped and any(item.status in ('insufficient', 'unchecked') for item in items):
             lines.append(AnswerRow('partly_unavailable', 'partly_unavailable'))
 
     if outcome.status in ('partial', 'insufficient'):

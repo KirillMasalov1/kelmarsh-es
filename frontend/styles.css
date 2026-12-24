@@ -163,6 +163,8 @@ summary.link{display:inline-block;line-height:44px}
 .verification details{border-top:1px solid var(--rule)}
 .verification summary{padding:10px 0;line-height:1.55;white-space:normal;text-align:left}
 .review-title strong{color:var(--ink)}
+.review-rank{display:inline-block;color:var(--gold);font-weight:700;margin-right:10px}
+.review-reason{display:block;color:var(--mute);font-size:15px;line-height:1.45;margin-top:5px}
 .review-counts{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .review-count{padding:3px 9px;border-radius:4px;background:color-mix(in srgb,var(--mute) 10%,transparent);color:var(--ink);font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
 .review-count[data-status=conflict]{border:1px solid currentColor}

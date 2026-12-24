@@ -98,3 +98,13 @@ Calculation.outputs и показания того же снимка с гипо
 answers.compose_verdict формирует вывод по запрошенному вопросу и указывает
 следующий шаг. Примеры есть в tests/test_scenario_checks.py.
 См. [ADR-019](../docs/decisions/019-scenario-verdicts.md).
+
+### Ранжирование гипотез
+
+В engine при сборке Outcome функция ranking.rank_hypotheses получает группы
+Verification. Место и пояснение сохраняются вместе с каждой группой.
+answer_data.prepare_verdict учитывает места при выборе следующего шага
+в одной сопоставимой выборке. При противоречии сначала нужна сверка.
+Для разных объектов или единиц общая рекомендация сохраняет выбор
+по статусу. Проверки в tests/test_ranking.py, метод в
+[ADR-026](../docs/decisions/026-hypothesis-ranking.md).
