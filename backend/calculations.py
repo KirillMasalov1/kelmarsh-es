@@ -11,7 +11,7 @@ from knowledge.definitions import Bundle, Execution
 
 from .catalog import Catalog
 from .domain import (
-    Check, ContractError, Coverage, Fact, Finding, Metric, Period, Quality, Scalar, Scope, Source,
+    Check, ContractError, Coverage, Fact, Finding, Metric, Period, Quality, Scalar, Scope, Source, WindGroup,
 )
 from .features import (
     STEP, Event, Sample, angle_gap, bearing, merge_stops, oil_delta,
@@ -26,6 +26,12 @@ TURBINE = 'turbine_measurements.'
 TOTAL_LOSS_CHANNEL = TURBINE + 'lost_kwh'
 # Сколько самых долгих событий хранить в отчёте для показа. На выводы правил не влияет.
 LONGEST_EVENTS = 5
+QUALITY_VALUES = tuple(Quality)
+QUALITY_CODES = {quality: index for index, quality in enumerate(QUALITY_VALUES)}
+VALID = QUALITY_CODES[Quality.VALID]
+SUSPECT = QUALITY_CODES[Quality.SUSPECT]
+MISSING = QUALITY_CODES[Quality.MISSING]
+NOT_LOADED = QUALITY_CODES[Quality.NOT_LOADED]
 
 
 class Channel:
@@ -34,15 +40,19 @@ class Channel:
     def __init__(self, count: int) -> None:
         """Зарезервировать по позиции на каждую метку, сохраняя незагруженные окна."""
         self.values: list[float | None] = [None] * count
-        self.quality = [Quality.NOT_LOADED] * count
+        self.quality_codes = bytearray([NOT_LOADED]) * count
         self.origins: dict[int, tuple[Source, ...]] = {}
         self.conflicts: dict[int, list[Fact]] = {}
         self.unit: str | None = None
 
     def coverage(self) -> Coverage:
         """Сосчитать пригодные и спорные интервалы без подстановки нулей."""
-        usable = self.quality.count(Quality.VALID)
-        return Coverage(len(self.values), usable + self.quality.count(Quality.SUSPECT), usable)
+        usable = self.quality_codes.count(VALID)
+        return Coverage(len(self.values), usable + self.quality_codes.count(SUSPECT), usable)
+
+    def qualities(self) -> Iterator[Quality]:
+        """Пройти состояния канала в порядке меток без копии массива."""
+        return (QUALITY_VALUES[code] for code in self.quality_codes)
 
 
 class Snapshot:
@@ -73,6 +83,14 @@ class Snapshot:
             self.journals[scope] = self.events(scope) if self.events else ()
         return self.journals[scope]
 
+    def has_selection(self, scope: Scope, selection: str) -> bool:
+        """Проверить, есть ли выборка для дополнительной проверки из БЗ."""
+        if selection == 'hot_runs':
+            return bool(self.hot_runs.get(scope))
+        if selection == 'wind_pairs':
+            return bool(self.wind_pairs.get(scope))
+        raise ContractError(f'Неизвестная выборка {selection}')
+
     def load(self, scope: Scope, keys: tuple[str, ...]) -> dict[str, Channel]:
         """Читать отсутствующие каналы порциями, сохраняя компактные значения по меткам."""
         missing = tuple(key for key in keys if (scope, key) not in self.series)
@@ -97,10 +115,10 @@ class Snapshot:
                     previous = seen.setdefault((index, fact.key), fact)
                     if (previous.value, previous.quality) != (fact.value, fact.quality):
                         channel.conflicts.setdefault(index, [previous]).append(fact)
-                        channel.quality[index] = Quality.SUSPECT
+                        channel.quality_codes[index] = SUSPECT
                         channel.values[index] = None
                     elif index not in channel.conflicts:
-                        channel.quality[index] = fact.quality
+                        channel.quality_codes[index] = QUALITY_CODES[fact.quality]
                         if fact.quality == Quality.VALID:
                             channel.values[index] = fact.value
 
@@ -150,7 +168,8 @@ class Calculation:
 
     def metric(self, key: str, value: Scalar | None, unit: str, *,
                scope: Scope | None = None, context: str = '', coverage: Coverage | None = None,
-               quality: Quality | None = None, keep: bool = True) -> Fact:
+               quality: Quality | None = None, keep: bool = True,
+               wind: WindGroup | None = None) -> Fact:
         """Привязать расчёт к области, единице, источникам и контексту сравнения."""
         slot = key
         key = f'{self.plan.goal}.{slot}'
@@ -159,7 +178,7 @@ class Calculation:
             quality = Quality.MISSING if value is None else Quality.VALID
         identity = f'{scope.object_id}:{key}:{scope.period.start.isoformat()}:{context}'
         fact = Fact(identity, scope, key, value, unit, quality, coverage,
-                    (*self.sources, *self.versions), None, context)
+                    (*self.sources, *self.versions), None, context, wind)
         if keep:
             self.outputs[slot].append(fact)
             self.memory.retain(fact)
@@ -203,7 +222,7 @@ class Calculation:
                     facts.extend(channel.conflicts[index])
                     continue
 
-                quality = channel.quality[index]
+                quality = QUALITY_VALUES[channel.quality_codes[index]]
                 value = channel.values[index]
                 if value is not None:
                     values[key.split('.')[1]] = value
@@ -230,21 +249,22 @@ def coverage_check(job: Calculation) -> None:
         coverage = channel.coverage()
         found += coverage.present
         longest_gap = current_gap = 0
-        for quality in channel.quality:
-            current_gap = 0 if quality == Quality.VALID else current_gap + 1
+        for code in channel.quality_codes:
+            current_gap = 0 if code == VALID else current_gap + 1
             longest_gap = max(longest_gap, current_gap)
         job.metric('longest_gap', longest_gap * 600, 's', context=key)
         present = job.metric('present', coverage.present, 'count', context=key, coverage=coverage)
         expected = job.metric('expected', coverage.expected, 'count', context=key, coverage=coverage)
 
-        if Quality.NOT_LOADED not in channel.quality:
+        if NOT_LOADED not in channel.quality_codes:
             job.apply(present, expected, context=key)
         if coverage.expected == coverage.usable:
             continue
 
-        excluded = Counter(channel.quality)
-        excluded.pop(Quality.VALID, None)
-        details = ', '.join(f'{quality.value} — {count}' for quality, count in excluded.items())
+        excluded = Counter(channel.quality_codes)
+        excluded.pop(VALID, None)
+        details = ', '.join(f'{QUALITY_VALUES[code].value} — {count}'
+                            for code, count in excluded.items())
         effect = job.limitations.get(f'channel.{key}', 'ограничена проверка канала')
         job.memory.record(job.check, f'{key}, {details}, {effect}.', (present, expected),
                           limitation=True)
@@ -312,10 +332,9 @@ def stop_alignment(job: Calculation, *, energy: bool) -> set[int]:
     job.sources.update(dict.fromkeys(archives.values()))
     observed = job.metric('deviations', deviations, 'count')
     aligned = job.metric('stop_intervals', matches, 'count')
-    condition = ' В этих интервалах вся потеря отнесена к простою.' if energy and matches else ''
     reason = (
         f'В {matches} из {deviations} интервалов с отклонением зарегистрирован закрытый '
-        f'Stop при неположительной мощности и положительном ориентире.{condition} '
+        'Stop при неположительной мощности и положительном ориентире. '
         'Для выяснения причины остановки проверьте журнал обслуживания.'
     ) if matches else (
         f'Среди {deviations} меток с отклонением нет полного совпадения с закрытым Stop '
@@ -334,10 +353,8 @@ def loss_attribution(job: Calculation, stopped: set[int], positive_kwh: float,
                      coverage: Coverage, quality: Quality) -> None:
     """Разложить недовыработку по наблюдаемым признакам и применить правила о долях.
 
-    Каждый интервал с положительным Total относится ровно к одной группе в порядке:
-    закрытый Stop; уставка ниже ориентира при записанном ограничении; потеря,
-    отнесённая к производительности без простоя и ограничения; остальное.
-    Это распределение по признакам, а не установленная причина.
+    Предикаты вычисляются по измерениям. Первый подходящий признак в порядке
+    из БЗ получает весь положительный Total интервала.
     """
     tolerance = job.parameters['limit_tolerance']
     names = ('power_kw', 'potential_kw', 'setpoint_kw', 'downtime_kwh', 'curtailment_kwh',
@@ -345,21 +362,20 @@ def loss_attribution(job: Calculation, stopped: set[int], positive_kwh: float,
     channels = job.read(job.device, tuple(TURBINE + name for name in names))
     power, potential, setpoint, downtime, curtailment, performance = (
         channels[TURBINE + name].values for name in names)
-    groups = dict.fromkeys(('stop', 'limit', 'lagging', 'unexplained'), 0.0)
+    order = job.plan.attribution_order
+    groups = dict.fromkeys((*order, 'unexplained'), 0.0)
     for index, total in enumerate(job.data.series[job.scope, TOTAL_LOSS_CHANNEL].values):
         if total is None or total <= 0:
             continue
         actual, reference, limit = power[index], potential[index], setpoint[index]
-        if index in stopped:
-            group = 'stop'
-        elif (None not in (actual, reference, limit) and (curtailment[index] or 0) > 0
-              and limit < reference and actual <= limit * (1 + tolerance)):
-            group = 'limit'
-        elif (downtime[index] == 0 and curtailment[index] == 0
-              and (performance[index] or 0) > 0):
-            group = 'lagging'
-        else:
-            group = 'unexplained'
+        signs = {
+            'stop': index in stopped,
+            'limit': (None not in (actual, reference, limit) and (curtailment[index] or 0) > 0
+                      and limit < reference and actual <= limit * (1 + tolerance)),
+            'lagging': (downtime[index] == 0 and curtailment[index] == 0
+                        and (performance[index] or 0) > 0),
+        }
+        group = next((name for name in order if signs[name]), 'unexplained')
         groups[group] += total
 
     for name, value in groups.items():
@@ -394,7 +410,7 @@ def losses(job: Calculation) -> None:
     coverage = channel.coverage()
     quality = Quality.VALID if coverage.usable == coverage.expected else Quality.PARTIAL
     if not coverage.usable:
-        quality = Quality.MISSING if Quality.MISSING in channel.quality else Quality.NOT_LOADED
+        quality = Quality.MISSING if MISSING in channel.quality_codes else Quality.NOT_LOADED
     for name, value in [('positive', positive_kwh), ('negative', negative_kwh),
                         ('balance', positive_kwh + negative_kwh)]:
         job.metric(f'{name}_kwh', value if coverage.usable else None, 'kWh',
@@ -445,11 +461,13 @@ def low_power(job: Calculation) -> None:
     """Сопоставить мощность, потенциал и уставку на идентичных метках."""
     maximum = moment = None
     intervals = 0
+    comparable = 0
     rated_kw = job.data.assets[job.device].get('rated_kw') or 0
     lagging = []
     for scope, facts, values in job.windows():
         job.apply(*facts)
         if 'power_kw' in values and 'potential_kw' in values:
+            comparable += 1
             deficit = max(0.0, values['potential_kw'] - values['power_kw'])
             if maximum is None or deficit > maximum:
                 maximum, moment = deficit, scope.period.start
@@ -457,10 +475,8 @@ def low_power(job: Calculation) -> None:
             if rated_kw and deficit > rated_kw * job.parameters['load_fraction']:
                 lagging.append(scope.period.start)
 
-    complete = all(
-        job.data.series[job.scope, TURBINE + key].coverage().usable
-        == (job.period.end - job.period.start) // STEP for key in ('power_kw', 'potential_kw')
-    )
+    expected = (job.period.end - job.period.start) // STEP
+    complete = comparable == expected
     job.memory.current.limited |= not complete
     if maximum == 0 and complete:
         job.memory.current.no_deviation = True
@@ -469,7 +485,9 @@ def low_power(job: Calculation) -> None:
         _lag_episodes(job, lagging)
     if maximum is not None and rated_kw:
         job.metric('lag_seconds', len(lagging) * STEP.total_seconds(), 's')
-    job.metric('deficit_kw', maximum, 'kW')
+    quality = Quality.VALID if complete else Quality.PARTIAL
+    job.metric('deficit_kw', maximum, 'kW', coverage=Coverage(expected, comparable, comparable),
+               quality=quality if comparable else Quality.MISSING)
     if maximum:
         job.metric('deficit_at', moment.isoformat(), 'UTC')
     job.metric('intervals', intervals if maximum is not None else None, 'count')
@@ -618,7 +636,7 @@ def _previous_stops(job: Calculation) -> dict[tuple[str, str, str], int] | None:
     if not rows:
         return None
     key = TURBINE + 'power_kw'
-    if Quality.NOT_LOADED in job.data.load(scope, (key,))[key].quality:
+    if NOT_LOADED in job.data.load(scope, (key,))[key].quality_codes:
         return None
     job.sources.update(dict.fromkeys(source for _, source in rows[:1]))
     events = (event for event, _ in rows if event.start >= scope.period.start)
@@ -679,6 +697,7 @@ def priorities(job: Calculation) -> None:
         changes = sum(left != right for left, right in zip(original_order, common_order))
         for rank, device in enumerate(common_order, 1):
             job.metric('common_rank', rank, 'count', context=device)
+            job.metric('common_kwh', shared[device], 'kWh', context=device)
         for rank, device in enumerate(original_order, 1):
             job.metric('loss_rank', rank, 'count', context=device)
 
@@ -772,6 +791,12 @@ def pressure(job: Calculation) -> None:
     job.metric('lower_episodes', lower if compared else None, 'count')
 
 
+def _minimum_sample(job: Calculation) -> int:
+    """Прочитать проверенный при загрузке порог правила сравнения мощности."""
+    return next(int(item.value) for rule in job.rules for item in rule.parameters
+                if item.key == 'sample')
+
+
 def wind_bins(job: Calculation) -> None:
     """Сравнить машины одинаковой высоты по общему диапазону скорости второго датчика."""
     height = job.data.assets[job.device].get('height_m')
@@ -790,12 +815,14 @@ def wind_bins(job: Calculation) -> None:
             if int(left.sensor) == int(right.sensor):
                 pairs[peer, int(left.sensor)].append((left.power - right.power, index))
 
+    minimum = _minimum_sample(job)
     for (peer, speed), values in pairs.items():
+        group = WindGroup(peer, speed, len(values), None, len(values) >= minimum)
         context = f'{job.device}–{peer}, ветер {speed}–{speed + 1} м/с'
         difference = median(value for value, _ in values)
         days = {(job.period.start + index * STEP).date() for _, index in values}
         job.metric('days', len(days), 'count', context=context)
-        job.apply(job.metric('median_delta', difference, 'kW', context=context),
+        job.apply(job.metric('median_delta', difference, 'kW', context=context, wind=group),
                   job.metric('count', len(values), 'count', context=context),
                   context=context)
     job.data.wind_pairs[job.scope] = pairs
@@ -805,6 +832,7 @@ def sectors(job: Calculation) -> None:
     """Сравнить сектор на соседа с поперечным контролем в той же паре и группе ветра."""
     directions = job.read(job.device, job.channels)[TURBINE + 'wind_direction_deg'].values
     width = job.parameters['width_deg']
+    minimum = _minimum_sample(job)
     for (peer, speed), values in job.data.wind_pairs.get(job.scope, {}).items():
         for device in (job.device, peer):
             job.read(device, (TURBINE + 'power_kw', TURBINE + 'wind_sensor_2_ms'))
@@ -828,8 +856,10 @@ def sectors(job: Calculation) -> None:
             context = (f'{job.device}–{peer}, ветер {speed}–{speed + 1} м/с, '
                        f'наблюдений {len(sector)} и {len(control)}')
             usual = median(control)
-            job.metric('control_delta', usual, 'kW', context=context)
-            job.apply(job.metric('sector_delta', median(sector), 'kW', context=context),
+            group = WindGroup(peer, speed, len(sector), len(control),
+                              min(len(sector), len(control)) >= minimum)
+            job.metric('control_delta', usual, 'kW', context=context, wind=group)
+            job.apply(job.metric('sector_delta', median(sector), 'kW', context=context, wind=group),
                       job.metric('sector_gap', median(sector) - usual, 'kW', context=context),
                       job.metric('smallest_sample', min(len(sector), len(control)), 'count',
                                  context=context),
@@ -887,7 +917,7 @@ OPERATIONS = {
                   'stop_kwh', 'limit_kwh', 'lagging_kwh', 'unexplained_kwh'),
     ),
     'priorities': Operation(
-        priorities, ('common', 'common_rank', 'loss_rank', 'repeat_rank', 'rank_changes',
+        priorities, ('common', 'common_rank', 'common_kwh', 'loss_rank', 'repeat_rank', 'rank_changes',
                      'shared_leaders'),
     ),
     'timeline': Operation(
@@ -904,6 +934,7 @@ OPERATIONS = {
     'low_power': Operation(
         low_power, ('deficit_kw', 'deficit_at', 'intervals', 'deviations', 'stop_intervals',
                     'lag_seconds', 'episode_kwh', 'verified_windows'), ('load_fraction', 'limit_tolerance'),
+        covered=('deficit_kw',),
     ),
     'repeats': Operation(
         repeats, ('closed_starts', 'peak_stops', 'repeated_types', 'previous_starts', 'total_starts',
@@ -955,9 +986,6 @@ def sum_metrics(memory: WorkingMemory, parent: Check, children: tuple[Check, ...
                            quality, coverage, sources, None))
 
 
-AGGREGATIONS = {'sum': sum_metrics}
-
-
 def validate_operations(bundle: Bundle) -> None:
     """Проверить исполнимость поставки до приёма запросов и открытия снимка."""
     channels = {signal.key for signal in bundle.signals}
@@ -968,11 +996,39 @@ def validate_operations(bundle: Bundle) -> None:
 
         slots = operation.outputs
         available = {f'{plan.goal}.{slot}' for slot in slots}
-        if not available.issuperset(plan.required_facts):
+        if plan.without_channels and plan.projection != 'channels':
+            raise ContractError(f'Не задана проекция каналов {plan.goal}')
+        if not available.issuperset((*plan.required_facts, *plan.without_channels)):
             raise ContractError(f'Неизвестный критерий результата {plan.goal}')
-        if not set(slots).issuperset(dict(plan.templates)):
-            raise ContractError(f'Неизвестный показатель сводки {plan.goal}')
+        answer_keys = {'answer.missing', 'answer.partial', 'answer.no_deviation'}
+        supplied = answer_keys.intersection(dict(plan.templates))
+        formatter = dict(plan.templates).get('display.formatter')
+        if (supplied or formatter in ('low_power', 'losses')) and supplied != answer_keys:
+            raise ContractError(f'Неполное описание ответа {plan.goal}')
         for slot, template in plan.templates:
+            if slot == 'display.formatter':
+                if template != plan.operation:
+                    raise ContractError(f'Формат ответа не соответствует операции {plan.goal}')
+                continue
+            if slot == 'display.verdict_summary':
+                if template != 'association':
+                    raise ContractError(f'Неизвестный вид итога {plan.goal}')
+                continue
+            if slot in ('display.order', 'display.limit', 'display.remaining'):
+                continue
+            if slot in ('display.monthly', 'display.fields'):
+                if not set(template.split()).issubset(slots):
+                    raise ContractError(f'Неизвестное поле ответа {plan.goal}')
+                continue
+            if slot.startswith('text.'):
+                continue
+            if plan.explanation and slot in ('cause.confirmed', 'cause.supported',
+                                              'cause.unconfirmed', 'cause.conflict'):
+                continue
+            if plan.explanation and slot in answer_keys:
+                continue
+            if slot not in slots:
+                raise ContractError(f'Неизвестный показатель сводки {plan.goal}')
             uses_coverage = any(tag in template for tag in ('{channels}', '{usable}', '{expected}'))
             if uses_coverage and slot not in operation.covered + operation.summable:
                 raise ContractError(f'У показателя {slot} нет покрытия')
@@ -982,7 +1038,7 @@ def validate_operations(bundle: Bundle) -> None:
             raise ContractError(f'Не задано правило отбора {plan.goal}')
         for condition, _ in plan.limitations:
             operator, _, slot = condition.partition('.')
-            if condition == 'always':
+            if condition == 'always' or (condition == 'no_evidence' and plan.explanation):
                 continue
             if operator == 'channel' and slot in channels and plan.projection == 'channels':
                 continue
@@ -995,7 +1051,17 @@ def validate_operations(bundle: Bundle) -> None:
                 raise ContractError(f'Ожидается целое значение {name}')
         if parameters.keys() != set(operation.parameters):
             raise ContractError(f'Неверный состав параметров {plan.goal}')
-        if plan.aggregate and plan.aggregate not in AGGREGATIONS:
+        expected_attribution = {'stop', 'limit', 'lagging'} if plan.operation == 'losses' else set()
+        if (set(plan.attribution_order) != expected_attribution
+                or len(plan.attribution_order) != len(expected_attribution)):
+            raise ContractError(f'Некорректный порядок признаков {plan.goal}')
+        if plan.aggregate not in (None, 'sum'):
             raise ContractError(f'Неизвестная агрегация {plan.aggregate}')
+        if plan.operation in ('wind_bins', 'sectors'):
+            minimums = [item.value for production in bundle.productions
+                        if production.rule.goal == plan.goal
+                        for item in production.rule.parameters if item.key == 'sample']
+            if len(minimums) != 1 or minimums[0] <= 0 or int(minimums[0]) != minimums[0]:
+                raise ContractError(f'Требуется один порог размера выборки {plan.goal}')
         if plan.operation == 'wind_bins' and parameters['min_speed'] >= parameters['max_speed']:
             raise ContractError('Пустой диапазон скоростей ветра')

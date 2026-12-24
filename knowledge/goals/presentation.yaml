@@ -1,35 +1,203 @@
 # Ключи локальны для цели. Шаблоны принимают только перечисленные в README поля.
 F01:
+  display.order: "missing total machines months limited factor factor_range gaps"
+  text.machines: "Больше всех — {best}, {best_energy}. Меньше всех — {worst}, {worst_energy}."
+  text.months: "Лучший месяц — {best}. Худший — {worst}."
+  text.factor: "{owner}КИУМ за {month} {year} — {share}."
+  text.factor_range: "КИУМ по месяцам и машинам — от {low} до {high}."
+  text.gaps: "Есть пропуски в измерениях в {count} из {total} месячных рядов. Самое низкое покрытие — {owner}{month} {year}, есть {share} значений."
+  display.formatter: monthly_energy
+  display.fields: "observed_mwh capacity_factor present expected"
+  text.missing: "Данных о выработке за этот период нет."
+  text.limited: "Покрытие неполное. Сравнение выработки машин и месяцев не показано."
+  text.total: "По доступным измерениям выработано {energy}."
+  display.monthly: "observed_mwh"
   observed_mwh: "{object} · {start} — выработка {value}, покрытие {usable}/{expected}"
 F02:
+  display.order: "missing no_deviation partial total group journal devices surplus coverage cause"
+  text.group: "{name} — {energy}, {share}."
+  text.journal: "Самая длительная остановка в журнале — «{event}», {duration}. Длительность не определяет объём потерь."
+  text.devices: "По турбинам: {items}."
+  text.surplus: "Суммарное превышение модельной выработки — {energy}. Из недовыработки эта энергия не вычтена."
+  text.coverage: "Данные о потерях есть за {share} времени, остальное не учтено."
+  cause.confirmed: Причина подтверждена по критерию проверки.
+  cause.supported: Данные согласуются с остановкой, но не доказывают её причину.
+  cause.unconfirmed: Причину по этим данным установить нельзя.
+  cause.conflict: Данные о причине противоречат друг другу.
+  display.formatter: losses
+  display.fields: "positive_kwh stop_kwh limit_kwh lagging_kwh unexplained_kwh negative_kwh balance_kwh"
+  text.total: "Недовыработка по доступным измерениям — {energy}."
+  answer.missing: "Нет данных о потерях для расчёта недовыработки."
+  answer.no_deviation: "По данным Total за весь период недовыработки нет."
+  answer.partial: "По доступным интервалам ({usable} из {expected}) недовыработки нет. За остальные интервалы данных недостаточно."
   positive_kwh: "{object} — недовыработка {value}"
   negative_kwh: "{object} — превышение со знаком {value}"
   balance_kwh: "{object} — баланс {value}, покрытие {usable}/{expected}"
 F03:
+  display.order: "missing leader ordering repeats changed"
+  text.ordering: "Очередь по недовыработке: {items}."
+  text.repeats: "Больше всего повторяющихся остановок: {devices}, {count}."
+  text.changed: "Очередь построена по интервалам, где есть данные всех турбин. Без этого условия порядок другой."
+  display.formatter: priorities
+  display.fields: "common rank_changes shared_leaders common_rank common_kwh loss_rank repeat_rank"
+  text.missing: "Очередь не построить: нет интервалов с данными о потерях по всем турбинам."
+  text.leader: "Начните с турбины {device}{loss}."
+  text.leader_loss: ": у неё наибольшая недовыработка, {energy}"
   rank_changes: "{object} — изменили позицию на общих окнах · {value}"
 F04:
+  display.order: "missing total statuses longest event open"
+  text.statuses: "Из них {items}."
+  text.longest: "Самые долгие события по порядку:"
+  text.event: "{time} — {owner}{event}, {duration}"
+  text.open: "Без времени окончания — {count}."
+  display.formatter: timeline
+  display.fields: "records open_stops unknown_ends first last status_records event_seconds"
+  text.missing: "Записей в журнале за этот период нет."
+  text.total: "В журнале {records}. Первая запись {first}, последняя {last}."
   records: "{object} — записи журнала · {value}"
 F05:
+  display.order: "missing empty fleet single devices kind longest"
+  display.limit: "5"
+  display.remaining: "И ещё {count}: полный список в показателях."
+  text.devices: "По турбинам: {items}."
+  text.kind: "{event} — {duration}, {count}"
+  text.longest: "Самая долгая началась {time} — {owner}{event}, {duration}."
+  display.formatter: stops
+  display.fields: "intervals union_seconds type_seconds type_stops longest_seconds"
+  text.missing: "Записей в журнале за этот период нет, поэтому длительность остановок неизвестна."
+  text.empty: "Остановок за этот период в журнале нет."
+  text.fleet: "Турбины простояли в сумме {duration}, {stops}."
+  text.single: "{device} простояла {duration}, {stops}."
   union_seconds: "{object} — закрытые Stop {value}"
 F06:
+  display.order: "missing empty total episode"
+  display.limit: "5"
+  display.remaining: "И ещё {count}: полный список в показателях."
+  text.episode: "{time} — турбины {devices}, до {duration}{recovery}"
+  text.recovered: "; последней вернулась турбина {device}"
+  display.formatter: communication
+  display.fields: "group_count devices spread recovered_at"
+  text.missing: "Записей в журнале за этот период нет, поэтому о потерях связи судить нельзя."
+  text.empty: "В журнале не найдено одновременных потерь связи у нескольких турбин."
+  text.total: "Связь пропадала сразу у нескольких турбин {count}."
   group_count: "{object} — эпизоды связи на нескольких турбинах · {value}"
 F07:
+  display.order: "missing no_deviation partial peak minor duration episodes episode cause"
+  text.duration: "Заметные провалы мощности заняли в сумме {duration}."
+  text.episodes: "Провалы с наибольшей расчётной недовыработкой:"
+  text.episode: "{time} — {duration}, не выработано {energy}, {context}"
+  cause.confirmed: Причина подтверждена по критерию проверки.
+  cause.supported: Данные согласуются с остановкой, но не доказывают её причину.
+  cause.unconfirmed: Причину по этим данным установить нельзя.
+  cause.conflict: Данные о причине противоречат друг другу.
+  display.formatter: low_power
+  display.fields: "deficit_kw deficit_at lag_seconds intervals stop_intervals episode_kwh"
+  text.peak: "Наибольшее отставание от модели по доступным измерениям — {power} кВт, {time}."
+  text.minor: "Заметных провалов мощности не было, остальные расхождения мелкие."
+  answer.missing: "Нет данных для сравнения фактической и модельной мощности."
+  answer.no_deviation: "По измерениям за весь период мощность не опускалась ниже модельной."
+  answer.partial: "По доступным интервалам ({usable} из {expected}) мощность не опускалась ниже модельной. За остальные интервалы данных недостаточно."
   deficit_kw: "{object} — максимальное отставание {value}"
 F08:
+  display.order: "missing empty peak event missing_previous changed equal growth"
+  display.limit: "5"
+  display.remaining: "И ещё {count}: полный список в показателях."
+  text.missing_previous: "С предыдущим периодом сравнить нельзя: он загружен не полностью."
+  text.changed: "Остановок {direction}, чем за предыдущий период такой же длины: {now} против {before}."
+  text.equal: "Остановок столько же, сколько за предыдущий период такой же длины: {count}."
+  text.growth: "Сильнее всего выросло: {owner}{event}, было {before}, стало {now}."
+  text.event: "{owner}{event} — до {peak} за неделю, всего {count}"
+  display.formatter: repeats
+  display.fields: "repeated_types total_starts previous_total closed_starts previous_starts peak_stops"
+  text.missing: "Записей в журнале за этот период нет, поэтому о повторах судить нельзя."
+  text.empty: "Частых повторов одной и той же остановки нет."
+  text.peak: "Чаще всего повторялась остановка «{event}»: до {peak} за неделю, всего {total} за период{owner}."
+  text.peak_owner: " у турбины {device}"
   repeated_types: "{object} — типы повторяющихся остановок · {value}"
 F09:
+  display.order: "missing empty total devices episode compared fleet_compared"
+  display.limit: "5"
+  display.remaining: "И ещё {count}: полный список в показателях."
+  text.compared: "Сравнение возможно за {duration} работы."
+  text.fleet_compared: "Сравнение возможно за {duration} работы всех турбин в сумме."
+  text.devices: "По турбинам: {items}."
+  text.episode: "{time} — {owner}{duration}"
+  display.formatter: temperature
+  display.fields: "episode_count total_minutes comparable_hours episode_minutes"
+  text.missing: "Недостаточно сопоставимых наблюдений для оценки нагрева."
+  text.empty: "На сопоставимых интервалах заметного нагрева масла не выявлено."
+  text.total: "Масло редуктора было заметно теплее, чем у соседних турбин, {count}, всего {duration}."
   comparable_hours: "{object} — длительность сопоставимых наблюдений {value}"
   episode_count: "{object} — температурные серии по правилу {value}"
   total_minutes: "{object} — общая длительность серий {value}"
   episode_minutes: "{object} · {start} — длительность серии {value}"
 F10:
+  display.verdict_summary: association
+  display.order: "missing unavailable lower empty change excluded units particles no_particles"
+  display.limit: "5"
+  display.remaining: "И ещё {count}: полный список в показателях."
+  text.change: "{time} — {share} {direction}"
+  text.excluded: "Ещё для {count} сравнить не с чем: за час до нагрева обороты были другими или данных нет."
+  text.units: "Изменение дано в процентах: масштаб давления в исходном файле вызывает сомнения."
+  text.particles: "Счётчик металлических частиц показывал до {peak}."
+  text.no_particles: "Счётчик металлических частиц во время нагрева показывал ноль."
+  display.formatter: pressure
+  display.fields: "lower_episodes pressure_change pressure_delta particle_peak"
+  text.missing: "Нет выделенных серий нагрева для сравнения давления."
+  text.empty: "В сопоставимых случаях заметного снижения давления масла не выявлено."
+  text.unavailable: "Ни для одного из {cases} нет сопоставимых измерений за час до нагрева."
+  text.lower: "Заметное снижение давления при нагреве выявлено в {lower} из {count} проверенных эпизодов."
   pressure_delta: "{object} · {start} — изменение давления {value}"
 F11:
+  display.order: "missing hits empty excluded group"
+  display.limit: "5"
+  display.remaining: "И ещё {count}: полный список в показателях."
+  text.excluded: "Исключено групп с недостаточной выборкой — {count}."
+  text.group: "Турбина {device} относительно {peer}, ветер {low}–{high} м/с — {difference} ({count} наблюдений){control}."
+  text.control: ", при поперечном ветре — {difference} ({count} наблюдений)"
+  display.formatter: wind_bins
+  display.fields: "median_delta count days"
+  text.missing: "Недостаточно сопоставимых наблюдений для проверки отставания."
+  text.hits: "Заметное отставание выявлено в {hits} из {count} пригодных групп."
+  text.empty: "В пригодных группах ({count}) заметного отставания не выявлено."
   median_delta: "{object} · {context} — медианная разность {value}"
 F12:
+  display.verdict_summary: association
+  display.order: "missing hits empty excluded group"
+  display.limit: "5"
+  display.remaining: "И ещё {count}: полный список в показателях."
+  text.excluded: "Исключено групп с недостаточной выборкой — {count}."
+  text.group: "Турбина {device} относительно {peer}, ветер {low}–{high} м/с — {difference} ({count} наблюдений){control}."
+  text.control: ", при поперечном ветре — {difference} ({count} наблюдений)"
+  display.formatter: sectors
+  display.fields: "sector_delta control_delta sector_gap smallest_sample"
+  text.missing: "Недостаточно сопоставимых наблюдений для проверки отставания."
+  text.hits: "Ветер со стороны соседа сопровождается более заметным отставанием в {hits} из {count} пригодных групп."
+  text.empty: "В пригодных группах ({count}) заметного отставания не выявлено."
   sector_delta: "{object} · {context} — разность в секторе {value}"
 F13:
+  display.order: "meter_missing missing difference equal exports coverage"
+  text.meter_missing: "Сверить нельзя: сетевой счётчик за этот период не передал ни одного значения отдачи."
+  text.exports: "Турбины отдали {farm}, счётчик насчитал {meter}."
+  text.coverage: "Сравнение охватывает {share} периода."
+  display.formatter: balance
+  display.fields: "common difference_kwh farm_kwh meter_kwh"
+  text.missing: "Сверить нельзя: нет интервалов, где есть показания и счётчика, и всех турбин."
+  text.difference: "Счётчик показал на {energy} {side}, чем отдали турбины{share}."
+  text.export_share: ", {share} от отдачи турбин"
+  text.equal: "На общих интервалах показания счётчика и суммарная отдача турбин совпадают."
   common: "{object} — общих интервалов · {value}"
   difference_kwh: "{object} — разность экспорта {value}"
 F14:
+  display.order: "missing empty complete gaps channel"
+  display.limit: "5"
+  display.remaining: "И ещё {count}: полный список в показателях."
+  text.channel_empty: "{owner}{channel} — нет ни одного значения"
+  text.channel_gap: "{owner}{channel} — есть {share} значений, самый длинный разрыв {gap}"
+  display.formatter: coverage
+  display.fields: "present expected longest_gap journal_records"
+  text.missing: "Данных за этот период нет."
+  text.empty: "Данных за этот период нет ни по одному каналу."
+  text.complete: "Данные полные. Пропусков нет ни в одном из {total}."
+  text.gaps: "Пропуски есть в {count} из {total}."
   present: "{goal} · каналов {channels}, пригодных значений {usable}/{expected}"

@@ -8,7 +8,7 @@ from itertools import count
 
 from sqlalchemy.engine import Engine
 
-from .calculations import AGGREGATIONS, Calculation, EventReader, FactReader, Snapshot
+from .calculations import Calculation, EventReader, FactReader, Snapshot, sum_metrics
 from .catalog import Catalog
 from .domain import (
     Analysis, Check, ContractError, Finding, Memory, Mode, Outcome, Report, Request, Scope,
@@ -220,8 +220,8 @@ class _Search:
                 return None
 
         required = set(plan.required_facts)
-        if plan.projection == 'channels' and not task.channels:
-            required = {f'{check.goal}.journal_records'}
+        if plan.without_channels and not task.channels:
+            required = set(plan.without_channels)
         sufficient = required <= result.available
 
         proofs = {
@@ -304,7 +304,8 @@ class _Search:
             return Status.RESOLVED
         if plan.explanation and not confirmed:
             reason = ('Оценки относятся к отдельным интервалам.' if result.verifications else
-                      'Проверьте режим работы, ветер и журнал на метках отклонений.')
+                      'Проверены доступные версии.' if result.evidence or result.aligned else
+                      dict(plan.limitations).get('no_evidence', 'Нет подтверждающих данных.'))
             status = Status.PARTIAL if result.limited else Status.EXHAUSTED
             self.memory.record(check, f'{check.goal}. Причина не доказана. {reason}', limitation=True)
             return status
@@ -330,14 +331,12 @@ class _Search:
             completed[task.check] = None
             self.memory.states[task] = status
             # F10 и F12 зависят от уже завершённой выборки. Обратного ожидания нет.
-            if task in self.requested:
+            supplement = self.plans[task.check.goal].supplement
+            if task in self.requested and supplement:
                 scope = task.check.scope
-                extra = None
-                if task.check.goal == 'F09' and self.data.hot_runs.get(scope):
-                    extra = Check('F10', scope)
-                if task.check.goal == 'F11' and self.data.wind_pairs.get(scope):
-                    extra = Check('F12', scope)
-                if extra:
+                target, selection = supplement
+                if self.data.has_selection(scope, selection):
+                    extra = Check(target, scope)
                     child, = self.route(extra)
                     self.supplements[task] = child
                     self.memory.record(task.check, 'Дополнительная сверка по выборке',
@@ -358,7 +357,7 @@ class _Search:
             plan = self.plans[root.goal]
             if plan.aggregate and tasks and tasks[0].check != root:
                 children = tuple(task.check for task in tasks)
-                AGGREGATIONS[plan.aggregate](self.memory, root, children, plan.sum_slots)
+                sum_metrics(self.memory, root, children, plan.sum_slots)
         completed.update(dict.fromkeys(roots))
         outcomes = tuple(self.outcome(root, tasks) for root, tasks in routes.items())
         return replace(self.memory.finish(tuple(completed)), outcomes=outcomes)
@@ -381,6 +380,7 @@ class _Search:
         if self.plans[root.goal].explanation:
             if status == Status.CONFLICT or any(item.status == 'conflict' for item in reviews):
                 cause = 'conflict'
+                status = Status.CONFLICT
             elif tasks and all(self.memory.results[task].no_deviation for task in tasks):
                 cause = 'no_deviation'
             elif status == Status.RESOLVED:

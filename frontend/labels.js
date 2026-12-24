@@ -23,6 +23,7 @@ export const LABEL = {
   'F02.largest_signed_residual_kwh': 'Наибольшее расхождение составляющих',
   'F03.common': 'Общих окон', 'F03.common_rank': 'Место на общих окнах', 'F03.loss_rank': 'Место по потерям',
   'F03.rank_changes': 'Изменили позицию', 'F03.shared_leaders': 'Общих лидеров',
+  'F03.common_kwh': 'Недовыработка на общих окнах',
   'F04.first': 'Первое событие', 'F04.last': 'Последнее событие', 'F04.records': 'Записей журнала', 'F04.unknown_ends': 'Записей без окончания', 'F04.open_stops': 'Остановок без окончания',
   'F04.status_records': 'Записей этого вида', 'F04.event_seconds': 'Длительность события',
   'F05.type_seconds': 'Время остановок', 'F05.type_stops': 'Остановок', 'F05.longest_seconds': 'Длительность остановки',
@@ -123,22 +124,4 @@ export const CHANNEL = {
   'pmu_measurements.frequency_hz': 'Частота сети (PMU)',
   'pmu_measurements.export_kwh': 'Отданная энергия (PMU)',
   'pmu_measurements.import_kwh': 'Потреблённая энергия (PMU)',
-};
-
-/* Порядок показателей вопроса. Ответ и советы приходят с сервера. */
-export const FIELDS = {
-  F01: 'observed_mwh capacity_factor present expected',
-  F02: 'positive_kwh stop_kwh limit_kwh lagging_kwh unexplained_kwh negative_kwh balance_kwh',
-  F03: 'common rank_changes shared_leaders common_rank loss_rank repeat_rank',
-  F04: 'records open_stops unknown_ends first last status_records event_seconds',
-  F05: 'intervals union_seconds type_seconds type_stops longest_seconds',
-  F06: 'group_count devices spread recovered_at',
-  F07: 'deficit_kw deficit_at lag_seconds intervals stop_intervals episode_kwh',
-  F08: 'repeated_types total_starts previous_total closed_starts previous_starts peak_stops',
-  F09: 'episode_count total_minutes comparable_hours episode_minutes',
-  F10: 'lower_episodes pressure_change pressure_delta particle_peak',
-  F11: 'median_delta count days',
-  F12: 'sector_delta control_delta sector_gap smallest_sample',
-  F13: 'common difference_kwh farm_kwh meter_kwh',
-  F14: 'present expected longest_gap journal_records',
 };

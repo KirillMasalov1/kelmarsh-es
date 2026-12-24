@@ -1,14 +1,14 @@
 """Каталог знаний и доступ к применимым правилам."""
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import date, datetime
 
 from knowledge.definitions import Bundle, Goal, Model, Production, Schema
 
 from .domain import (
     Asset, Check, ContractError, Frame, Mode, Option, Property, Relation, Rule, Scope, Slot,
-    Source,
+    Source, TurbinePassport,
 )
 
 _VALUE_TYPES = {
@@ -29,6 +29,7 @@ class Catalog:
     bundle: Bundle
     assets: tuple[Frame, ...]
     links: tuple[Relation, ...] = ()
+    scada_years: tuple[int, ...] = ()
     _frames: dict[str, Frame] = field(init=False, repr=False, compare=False)
     _outgoing: dict[tuple[str, str], tuple[Relation, ...]] = field(
         init=False, repr=False, compare=False)
@@ -130,7 +131,8 @@ class Catalog:
         """
         farm = self.frame(self.incoming('Farm', 'INSTANCE_OF')[0].subject)
         titles = dict(self.bundle.schema.titles)
-        options = [Asset(farm.id, _title(farm, 'name'), None, self.classes(farm.id)[0])]
+        options = [Asset(farm.id, _title(farm, 'name'), None, self.classes(farm.id)[0],
+                         scada_years=self.scada_years)]
         for frame in self.assets:
             parent = self.relations(frame.id, 'PART_OF')[0].target
             class_id = self.classes(frame.id)[0]
@@ -138,7 +140,13 @@ class Catalog:
             if class_id in titles:
                 position = _title(frame, 'position')
                 title = titles[class_id] + ('' if position == frame.id else f' {position}')
-            options.append(Asset(frame.id, title, parent, class_id))
+            passport = None
+            if 'Turbine' in self.classes(frame.id):
+                properties = {item.key: item.value for item in frame.properties}
+                passport = TurbinePassport(**{
+                    item.name: properties.get(item.name) for item in fields(TurbinePassport)
+                })
+            options.append(Asset(frame.id, title, parent, class_id, passport))
         return tuple(options)
 
     def goals(self, scope: Scope) -> tuple[Option, ...]:
@@ -259,7 +267,9 @@ def _device_class(device: Frame, schema: Schema) -> tuple[str, Model | None, Pro
     return (model.class_id, model, props['model']) if model else (base, None, kind)
 
 
-def build_catalog(bundle: Bundle, assets: tuple[Frame, ...]) -> Catalog:
+def build_catalog(
+    bundle: Bundle, assets: tuple[Frame, ...], scada_years: tuple[int, ...] = (),
+) -> Catalog:
     """Связать паспорта с классами и проверить уникальность ID и привязки слотов.
 
     Для каждого устройства добавляются INSTANCE_OF, PART_OF к парку и
@@ -324,4 +334,4 @@ def build_catalog(bundle: Bundle, assets: tuple[Frame, ...]) -> Catalog:
         links += [Relation(f'{device.id}/{edge.subject}', edge.predicate,
                            f'{device.id}/{edge.target}', edge.source)
                   for edge in (model.links if model else ())]
-    return Catalog(bundle, tuple(instances), tuple(links))
+    return Catalog(bundle, tuple(instances), tuple(links), scada_years)

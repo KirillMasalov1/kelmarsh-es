@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 
 from .catalog import Catalog
 from .domain import (
-    Asset, ContractError, Mode, Option, Period, Problem, Request, Scope, Series, StorageError,
+    Asset, ContractError, FleetPower, Mode, Option, Period, Problem, Request, Scope, Series, StorageError,
     TaskStatus,
 )
 
@@ -81,6 +81,22 @@ async def channels(object_id: str, http: HttpRequest) -> tuple[Option, ...] | JS
         return catalog.measured(object_id)[1]
     except ContractError:
         return problem_response(Problem('not_found', 'Объект отсутствует в каталоге'))
+
+
+@router.get('/fleet-power', response_model=tuple[FleetPower, ...], responses={
+    422: {'model': Problem}, 503: {'model': Problem},
+})
+async def fleet_power(
+    http: HttpRequest, start: datetime, end: datetime,
+) -> tuple[FleetPower, ...] | JSONResponse:
+    """Получить среднюю мощность и покрытие каждой машины за общий период UTC."""
+    period = Period(start, end)
+    if not valid_period(period):
+        return problem_response(Problem('invalid', 'Проверьте период UTC'))
+    try:
+        return await run_in_threadpool(http.app.state.fleet_power, period)
+    except StorageError:
+        return problem_response(Problem('unavailable', 'База данных недоступна'))
 
 
 @router.get('/series', response_model=tuple[Series, ...], responses={

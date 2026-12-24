@@ -15,14 +15,15 @@ from .catalog import Catalog, build_catalog
 from .calculations import validate_operations
 from .domain import ContractError, Problem, Report, Request, StorageError, TaskStatus
 from .engine import run_analysis
-from .postgres_facts import read_assets, read_snapshot, worker_database
+from .postgres_facts import imported_years, read_assets, read_snapshot, worker_database
 
 
 def load_catalog(bundle: Bundle, database: Engine) -> Catalog:
     """Прочитать паспорта в едином снимке и собрать каталог для процесса."""
     with read_snapshot(database) as connection:
         assets = read_assets(connection)
-    return build_catalog(bundle, assets)
+        years = imported_years(connection)
+    return build_catalog(bundle, assets, years)
 
 
 @cache

@@ -2,6 +2,7 @@
 
 import unittest
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
 
 from backend.domain import Check, Fact, Period, Quality, Scope, Source
 from backend.evaluator import evaluate_production
@@ -10,6 +11,7 @@ from backend.features import (
     oil_delta, pressure_delta, repeated_stops, series,
 )
 from knowledge.productions import load_rules
+from tools.audit_stage8 import Audit
 
 START = datetime(2022, 1, 1, tzinfo=UTC)
 WINDOW = Period(START, START + STEP)
@@ -118,6 +120,21 @@ class StageEightTests(unittest.TestCase):
         self.assertEqual(pressure_delta(history, [START], prior_steps=6, rotor_band_rpm=2), -1)
         del history[START - STEP]
         self.assertIsNone(pressure_delta(history, [START], prior_steps=6, rotor_band_rpm=1))
+
+    def test_sector_audit_matches_rule(self) -> None:
+        """Не включать малые выборки и не считать пороговое равенство успехом."""
+        database = Mock()
+        database.execute.return_value = []
+        audit = Audit(database, 2022)
+        for speed, count, gap in ((5, 29, -21), (6, 30, -20), (7, 30, -21)):
+            bucket = (('1', '2'), speed)
+            audit.pairs[bucket, 'sensor'] = [gap] * count
+            audit.sectors[bucket, 15, 'sector'] = [gap] * count
+            audit.sectors[bucket, 15, 'control'] = [0] * count
+
+        audit.summaries()
+        self.assertEqual(audit.comparisons, {(('1', '2'), 6), (('1', '2'), 7)})
+        self.assertEqual(audit.hits, {(('1', '2'), 7)})
 
     def test_angles(self) -> None:
         """Проверить север, восток и переход через нулевой азимут."""

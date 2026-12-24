@@ -116,6 +116,17 @@ class FactTests(unittest.TestCase):
         self.assertEqual(loaded[0].quality, Quality.MISSING)
         self.assertEqual(self.facts([], minutes=10, years=())[0].quality, Quality.NOT_LOADED)
 
+    def test_instrument_range(self) -> None:
+        """Окно за пределами данных прибора не наследует источник целого года."""
+        scope = Scope('Grid_Meter', Period(START, START + 3 * STEP))
+        key = 'meter_measurements.export_kwh'
+        loaded = Period(START + STEP, START + 2 * STEP)
+        source = Source('meter', '1', 'test')
+        facts = window_facts(scope, [key], [], {key: {2022: source}}, loaded)
+        self.assertEqual([fact.quality for fact in facts],
+                         [Quality.NOT_LOADED, Quality.MISSING, Quality.NOT_LOADED])
+        self.assertEqual(facts[0].sources, ())
+
     def test_units(self) -> None:
         """Единицы и карты импорта берутся из исходных заголовков."""
         channels = _channels()

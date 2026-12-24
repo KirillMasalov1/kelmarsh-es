@@ -83,6 +83,8 @@ class WorkingMemory:
         """Добавить выходы операции. Пропуск нельзя засчитать как доступный результат."""
         for fact in facts:
             self.facts[fact.id] = fact
+            if fact.wind is not None and not fact.wind.eligible:
+                continue
             if fact.value is not None and fact.quality in (Quality.VALID, Quality.PARTIAL):
                 self.current.available.add(fact.key)
                 if fact.value is True and fact.quality == Quality.VALID:
@@ -168,7 +170,9 @@ class WorkingMemory:
             self.facts.update((fact.id, fact) for fact in window_memory.facts)
             self.testimony.extend(evaluation.testimony)
             for finding in evaluation.findings:
-                text = f'{context}. {finding.text}' if context else finding.text
+                text = finding.text
+                if context and finding.kind != 'recommendation':
+                    text = f'{context}. {text}'
                 self.findings.append(replace(finding, text=text))
             if decision.outcome == 'conflict' and not evaluation.findings:
                 self.findings.append(Finding(
@@ -209,5 +213,6 @@ class WorkingMemory:
             for plan in self.catalog.bundle.execution if plan.goal in goals
             for slot, template in plan.templates
         )
+        templates += tuple((f'verdict.{key}', text) for key, text in self.catalog.bundle.verdicts)
         return Memory(tuple(self.facts.values()), tuple(decisions), tuple(self.findings),
                       completed, tuple(self.testimony), templates, tuple(self.contexts.items()))

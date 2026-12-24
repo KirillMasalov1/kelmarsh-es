@@ -59,6 +59,8 @@ class Audit:
         self.repeats = Counter()
         self.hits = set()
         self.comparisons = set()
+        self.wind_hits = set()
+        self.wind_comparisons = set()
         for a in self.assets.values():
             for b in self.assets.values():
                 if a.device_id != b.device_id and a.height_m == b.height_m:
@@ -180,16 +182,30 @@ class Audit:
                             before = median(self.samples[device][t].pressure for t in run) - delta
                             change = delta / before if before > 0 else None
                         self.apply('OIL.01', device, window, change)
+                        if change is not None:
+                            self.stats['pressure_comparable'] += 1
+                            for threshold_percent in (10, 15, 20):
+                                self.stats[f'pressure_drop_gt_{threshold_percent}pct'] += (
+                                    change < -threshold_percent / 100
+                                )
                         self.stats['particles_in_run'] += any(
                             (self.samples[device][t].particles or 0) > 0 for t in run
                         )
-        for (bucket, channel), values in list(self.pairs.items()):
+        sector_rule = self.rules['SECTOR.01'].rule
+        minimum_sample = next(item.value for item in sector_rule.parameters if item.key == 'sample')
+        wind_rule = self.rules['WIND.01'].rule
+        wind_sample = next(item.value for item in wind_rule.parameters if item.key == 'sample')
+        for (bucket, channel), values in self.pairs.items():
             if channel != 'sensor':
                 continue
             device = bucket[0][0]
             difference = median(values)
-            self.apply('WIND.01', device, self.period, difference, len(values),
-                       context=str(bucket))
+            wind_outcome = self.apply('WIND.01', device, self.period, difference, len(values),
+                                      context=str(bucket))
+            if len(values) >= wind_sample:
+                self.wind_comparisons.add(bucket)
+                if wind_outcome == 'matched':
+                    self.wind_hits.add(bucket)
             for n in (10, 30, 60):
                 self.stats[f'wind_n{n}'] += len(values) >= n
             other = self.pairs.get((bucket, 'wind'))
@@ -202,15 +218,23 @@ class Audit:
                 if not sector or not control:
                     continue
                 self.stats[f'sectors_{width}'] += 1
-                x, y = median(sector), median(control)
-                self.stats[f'sector_hits_{width}'] += x < 0 and x < y
-                if width == 15:
-                    self.comparisons.add(bucket)
-                    if x < 0 and x < y:
-                        self.hits.add(bucket)
-                    self.apply('SECTOR.01', device, self.period, x, x - y,
-                               min(len(sector), len(control)), context=str(bucket))
-                    self.stats['sector_n30'] += min(len(sector), len(control)) >= 30
+                sector_delta = median(sector)
+                gap = sector_delta - median(control)
+                # Исторический признак для сравнения углов не является исходом правила.
+                self.stats[f'sector_sign_{width}'] += sector_delta < 0 and gap < 0
+                if width != 15:
+                    continue
+
+                sample_size = min(len(sector), len(control))
+                outcome = self.apply('SECTOR.01', device, self.period, sector_delta, gap,
+                                     sample_size, context=str(bucket))
+                if sample_size < minimum_sample:
+                    self.stats['sector_small_sample'] += 1
+                    continue
+
+                self.comparisons.add(bucket)
+                if outcome == 'matched':
+                    self.hits.add(bucket)
 
     def measurements(self) -> None:
         """Сопоставить полные и общие окна. Не заполнять пропуски нулём."""
@@ -298,12 +322,18 @@ def main() -> None:
     engine = create_engine('postgresql+psycopg://', creator=connect)
     try:
         with read_snapshot(engine) as db:
-            common = persistent = None
+            common = persistent = wind_common = wind_persistent = None
             for year in (2018, 2021, 2022):
                 audit = Audit(db, year)
                 audit.run()
                 common = audit.comparisons if common is None else common & audit.comparisons
                 persistent = audit.hits if persistent is None else persistent & audit.hits
+                wind_common = (audit.wind_comparisons if wind_common is None
+                               else wind_common & audit.wind_comparisons)
+                wind_persistent = (audit.wind_hits if wind_persistent is None
+                                   else wind_persistent & audit.wind_hits)
+                del audit
+            print('F11 common, persistent:', len(wind_common), len(wind_persistent))
             print('F12 common, persistent:', len(common), len(persistent))
     finally:
         engine.dispose()

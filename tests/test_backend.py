@@ -190,6 +190,11 @@ class OptionsApiTests(unittest.IsolatedAsyncioTestCase):
         response = await client.get('/v1/objects')
         self.assertEqual(response.status_code, 200)
         items = response.json()
+        self.assertIsNone(items[0]['passport'])
+        self.assertIsNone(items[1]['passport']['rated_kw'])
+        for item in items:
+            item.pop('passport')
+            self.assertEqual(item.pop('scada_years'), [])
         self.assertEqual(items[:3], [
             {'id': 'farm/kelmarsh', 'title': 'Kelmarsh', 'parent': None, 'class_id': 'Farm'},
             {'id': '1', 'title': 'Kelmarsh 1', 'parent': 'farm/kelmarsh', 'class_id': 'Turbine'},
@@ -288,8 +293,12 @@ class FrontendTests(unittest.IsolatedAsyncioTestCase):
             transport=ASGITransport(app=app), base_url='http://test',
         ))
         page = await client.get('/')
+        self.assertEqual((await client.get('/?demo')).content, page.content)
+        self.assertEqual((await client.get('/demo.js')).status_code, 404)
         self.assertIn('text/html', page.headers['content-type'])
-        for name in ('styles.css', 'state.js', 'views.js', 'scene.js', 'client.js', 'demo.js', 'labels.js', 'monitor.js'):
+        for fixed_text in ('только вид', '2022-01-01', '2050 кВт', '15.04.2016', 'Шесть турбин'):
+            self.assertNotIn(fixed_text, page.text)
+        for name in ('styles.css', 'state.js', 'views.js', 'scene.js', 'client.js', 'labels.js', 'monitor.js'):
             response = await client.get('/' + name)
             self.assertEqual(response.status_code, 200, name)
         self.assertIn('javascript', response.headers['content-type'])

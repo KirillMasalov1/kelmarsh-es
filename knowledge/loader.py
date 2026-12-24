@@ -16,10 +16,130 @@ from knowledge.validation import (
 )
 
 
+# Имена аргументов, которые соответствующий составитель передаёт в шаблон.
+_WIND_TEXT = {
+    'missing': '', 'hits': 'hits count', 'empty': 'count',
+    'excluded': 'count',
+    'group': 'device peer low high difference count control',
+    'control': 'difference count',
+}
+_TEXT_FIELDS = {
+    'monthly_energy': {
+        'missing': '', 'limited': '', 'total': 'energy',
+        'machines': 'best best_energy worst worst_energy',
+        'months': 'best worst',
+        'factor': 'owner month year share',
+        'factor_range': 'low high',
+        'gaps': 'count total owner month year share',
+    },
+    'losses': {
+        'total': 'energy',
+        'group': 'name energy share',
+        'journal': 'event duration',
+        'devices': 'items',
+        'surplus': 'energy',
+        'coverage': 'share',
+    },
+    'priorities': {
+        'missing': '', 'leader': 'device loss',
+        'leader_loss': 'energy',
+        'ordering': 'items',
+        'repeats': 'devices count',
+        'changed': '',
+    },
+    'timeline': {
+        'missing': '', 'total': 'records first last',
+        'statuses': 'items',
+        'longest': '',
+        'event': 'time owner event duration',
+        'open': 'count',
+    },
+    'stops': {
+        'missing': '', 'empty': '', 'fleet': 'duration stops', 'single': 'device duration stops',
+        'devices': 'items',
+        'kind': 'event duration count',
+        'longest': 'time owner event duration',
+    },
+    'communication': {
+        'missing': '', 'empty': '', 'total': 'count',
+        'episode': 'time devices duration recovery',
+        'recovered': 'device',
+    },
+    'low_power': {
+        'peak': 'power time', 'minor': '',
+        'duration': 'duration',
+        'episodes': '',
+        'episode': 'time duration energy context',
+    },
+    'repeats': {
+        'missing': '', 'empty': '', 'peak': 'event peak total owner',
+        'peak_owner': 'device',
+        'missing_previous': '',
+        'changed': 'direction now before',
+        'equal': 'count',
+        'growth': 'owner event before now',
+        'event': 'owner event peak count',
+    },
+    'temperature': {
+        'missing': '', 'empty': '', 'total': 'count duration',
+        'compared': 'duration',
+        'fleet_compared': 'duration',
+        'devices': 'items',
+        'episode': 'time owner duration',
+    },
+    'pressure': {
+        'missing': '', 'empty': '', 'unavailable': 'cases', 'lower': 'lower count',
+        'change': 'time share direction',
+        'excluded': 'count',
+        'units': '',
+        'particles': 'peak',
+        'no_particles': '',
+    },
+    'wind_bins': _WIND_TEXT,
+    'sectors': _WIND_TEXT,
+    'balance': {
+        'missing': '', 'equal': '', 'difference': 'energy side share',
+        'export_share': 'share',
+        'meter_missing': '',
+        'exports': 'farm meter',
+        'coverage': 'share',
+    },
+    'coverage': {
+        'missing': '', 'empty': '', 'complete': 'total', 'gaps': 'count total',
+        'channel_empty': 'owner channel',
+        'channel_gap': 'owner channel share gap',
+    },
+}
+
+
 def _templates(records: dict) -> tuple[tuple[str, str], ...]:
     """Разрешить только простые поля, без доступа к атрибутам и форматирования."""
+    formatter = records.get('display.formatter')
+    text_fields = _TEXT_FIELDS.get(formatter, {})
+    require(formatter is None or text_fields, f'Неизвестный формат ответа {formatter}')
+    required = {f'text.{key}' for key in text_fields}
+    require(required <= records.keys(), f'Не хватает текстов {required - records.keys()}')
+    if formatter:
+        sections = set(text_fields)
+        if formatter == 'coverage':
+            sections.difference_update(('channel_empty', 'channel_gap'))
+            sections.add('channel')
+        sections.difference_update(('recovered', 'control', 'leader_loss', 'peak_owner',
+                                    'export_share'))
+        if formatter in ('losses', 'low_power'):
+            sections.update(('missing', 'no_deviation', 'partial', 'cause'))
+        order = nonempty_text(records.get('display.order')).split()
+        require(len(order) == len(sections) and set(order) == sections,
+                f'Неполный или повторяющийся порядок ответа {formatter}')
+        if formatter in ('stops', 'communication', 'repeats', 'temperature',
+                         'pressure', 'wind_bins', 'sectors', 'coverage'):
+            limit = records.get('display.limit')
+            require(isinstance(limit, str) and limit.isascii() and limit.isdecimal()
+                    and len(limit) <= 3 and int(limit) > 0
+                    and 'display.remaining' in records, f'Некорректный лимит списка {formatter}')
     result = []
     for slot, template in records.items():
+        nonempty_text(slot)
         fields = set()
         for _, field, spec, conversion in Formatter().parse(nonempty_text(template)):
             if field is None:
@@ -28,13 +148,46 @@ def _templates(records: dict) -> tuple[tuple[str, str], ...]:
             fields.add(field)
 
         allowed = {'goal', 'usable', 'expected'}
-        if 'channels' in fields:
+        if slot.startswith('text.'):
+            require(slot in required, f'Неизвестный текст {slot}')
+            allowed = set(text_fields[slot.removeprefix('text.')].split())
+            require(fields == allowed, f'Неверные поля текста {slot}')
+        elif slot == 'display.remaining':
+            allowed = {'count'}
+            require(fields == allowed, 'Некорректный шаблон остатка списка')
+        elif slot.startswith(('display.', 'cause.')):
+            allowed = set()
+        elif slot.startswith('answer.'):
+            allowed = {'usable', 'expected'} if slot == 'answer.partial' else set()
+            require(fields == allowed, f'Неверные поля ответа {slot}')
+        elif 'channels' in fields:
             allowed.add('channels')
         else:
             allowed.update({'object', 'value', 'start', 'context'})
         require(fields <= allowed, f'Неизвестное поле сводки {slot}')
-        result.append((nonempty_text(slot), template))
+        result.append((slot, template))
     return tuple(result)
+
+
+def _verdict_templates(root: Path) -> tuple[tuple[str, str], ...]:
+    """Проверить тексты итогов и допустимые поля без вложенных выражений."""
+    fields = dict.fromkeys((
+        'no_deviation', 'confirmed', 'conflict', 'unconfirmed', 'insufficient',
+        'inspect_sources', 'scoped_conflict', 'association', 'small_sample',
+        'no_support', 'rotor_stopped', 'scoped_support', 'limited',
+        'choose_period',
+    ), '')
+    fields.update(next_step='action', unavailable='statement reason',
+                  example='reason measurements', counted='reason unit count total',
+                  partly_unavailable='', reason='reason')
+    records = read_mapping(root / 'goals/verdicts.yaml')
+    require(records.keys() == fields.keys(), 'Неполное описание итогов проверки версий')
+    for key, template in records.items():
+        parsed = list(Formatter().parse(nonempty_text(template)))
+        require(all(not spec and not conversion for _, _, spec, conversion in parsed)
+                and {name for _, name, _, _ in parsed if name is not None}
+                == set(fields[key].split()), f'Неверные поля итога {key}')
+    return tuple(records.items())
 
 
 def _execution(
@@ -61,9 +214,11 @@ def _execution(
     for goal, plan in plans.items():
         criterion = criteria[goal]
         require(set(plan) <= {'operation', 'owner', 'calculations', 'inputs', 'parameters',
-                              'aggregate', 'projection', 'sum_slots', 'selection_rule'},
+                              'aggregate', 'projection', 'sum_slots', 'selection_rule',
+                              'attribution_order', 'supplement'},
                 f'Неизвестное поле плана {goal}')
-        require(set(criterion) <= {'required', 'explanation', 'confirmations', 'limitations'},
+        require(set(criterion) <= {'required', 'explanation', 'confirmations', 'limitations',
+                                   'without_channels'},
                 f'Неизвестное поле критерия {goal}')
         require(plan['owner'] in classes, f'Неизвестный класс {goal}')
         require(plan.get('aggregate') in (None, 'sum') and
@@ -90,6 +245,16 @@ def _execution(
         require(bool(sums) == bool(plan.get('aggregate')), f'Не указаны слагаемые {goal}')
         selection = plan.get('selection_rule')
         require(selection is None or selection in rules, f'Неизвестное правило отбора {goal}')
+        supplement = None
+        if 'supplement' in plan:
+            entry = plan['supplement']
+            check_fields(entry, 'goal when')
+            target = nonempty_text(entry['goal'])
+            trigger = nonempty_text(entry['when'])
+            require(target != goal and target in plans and plans[target]['owner'] == plan['owner']
+                    and trigger in ('hot_runs', 'wind_pairs'),
+                    f'Некорректная дополнительная проверка {goal}')
+            supplement = target, trigger
 
         limitations = tuple(
             (nonempty_text(condition), nonempty_text(message))
@@ -101,6 +266,9 @@ def _execution(
             plan.get('aggregate'), plan.get('projection'), tuple(parameters.items()),
             tuple(criterion.get('confirmations', {}).items()),
             sums, selection, _templates(presentation.get(goal, {})), limitations,
+            unique_names(criterion['without_channels']) if 'without_channels' in criterion else (),
+            unique_names(plan['attribution_order']) if 'attribution_order' in plan else (),
+            supplement,
         ))
     return tuple(result)
 
@@ -190,6 +358,12 @@ def _build(root: Path, manifest: dict, source: Source) -> Bundle:
     hypotheses_by_goal = {
         goal.id: {item.hypothesis for item in goal.alternatives} for goal in search.goals
     }
+    goals_by_id = {goal.id: goal for goal in search.goals}
+    for plan in execution:
+        if plan.supplement:
+            target, _ = plan.supplement
+            require(plan.goal in goals_by_id[target].required,
+                    f'Дополнительная проверка {target} должна зависеть от {plan.goal}')
     for item in search.hypotheses:
         if not item.verification:
             continue
@@ -215,7 +389,8 @@ def _build(root: Path, manifest: dict, source: Source) -> Bundle:
     messages = tuple((nonempty_text(message), nonempty_text(title)) for message, title
                      in read_mapping(root / 'events/messages.yaml').items())
     return Bundle(source, (*frames, park, *instances), tuple(edges), channels, search.goals,
-                  productions, search.hypotheses, layout, execution, messages)
+                  productions, search.hypotheses, layout, execution, messages,
+                  _verdict_templates(root))
 
 
 class YamlKnowledgeLoader:

@@ -4,6 +4,7 @@ import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
 
+from backend.answer_data import prepare_answer, prepare_verdict
 from backend.answers import compose_answer, compose_verdict
 from backend.catalog import build_catalog
 from backend.domain import Check, Fact, Metric, Period, Scope, Source
@@ -67,7 +68,8 @@ class VerificationTests(unittest.TestCase):
             self.assertEqual(review.status, expected)
             self.assertEqual(review.example.period.start, START + 6 * STEP)
             self.assertEqual(review.unit, 'episode')
-            lead = compose_verdict(memory.outcomes[0])[0]
+            rows = prepare_verdict(memory.outcomes[0], association_summary=True)
+            lead = compose_verdict(rows, dict(memory.templates))[0]
             self.assertIn({'supported': 'свидетельства', 'against': 'не получила',
                            'insufficient': 'недостаточно'}[expected], lead)
 
@@ -99,7 +101,9 @@ class VerificationTests(unittest.TestCase):
             outcome, = memory.outcomes
             review, = outcome.verifications
             self.assertEqual(review.status, status)
-            self.assertEqual('достаточным' in compose_answer(outcome, memory)[0], size < 30)
+            answer = compose_answer(outcome, prepare_answer(outcome, memory, 'sectors'),
+                                    dict(memory.templates))
+            self.assertEqual('Недостаточно' in answer[0], size < 30)
 
     def test_wind(self) -> None:
         """Смена датчика меняет набор аналогов, пропуск не создаёт поддержки."""

@@ -19,8 +19,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .features import Event
 from .domain import (
-    ContractError, Coverage, Fact, Frame, Metric, Period, Point, Property, Quality, Scope,
-    Series, Source, StorageError,
+    ContractError, Coverage, Fact, FleetPower, Frame, Metric, Period, Point, Property, Quality, Scope,
+    Series, SeriesSummary, Source, StorageError,
 )
 
 _PASSPORT_FILE = 'Kelmarsh_WT_static.csv'
@@ -184,6 +184,11 @@ def _scada_archives(connection: Connection) -> dict[str, tuple[int, str]]:
     return archives
 
 
+def imported_years(connection: Connection) -> tuple[int, ...]:
+    """Вернуть годы загруженных архивов SCADA в хронологическом порядке."""
+    return tuple(sorted({year for year, _ in _scada_archives(connection).values()}))
+
+
 def _finished_imports(connection: Connection) -> dict[str, set[str]]:
     """Прочитать архивы с отметкой об окончании импорта для групп полей."""
     cache = connection.get_execution_options().get('archive_cache', {})
@@ -247,9 +252,29 @@ def read_events(connection: Connection, scope: Scope) -> tuple[tuple[Event, Sour
     return tuple(events)
 
 
+def _instrument_period(connection: Connection, scope: Scope, key: str) -> Period | None:
+    """Ограничить источник прибора фактическими метками в текущем снимке."""
+    group = _channels()[key][0]
+    if group not in ('meter', 'pmu'):
+        return None
+
+    cache = connection.get_execution_options().get('archive_cache', {})
+    identity = (group, scope.object_id)
+    if identity not in cache:
+        readings = _measurement_table(key.partition('.')[0])
+        timestamp = readings.c.measured_at
+        bounds = select(func.min(timestamp), func.max(timestamp)).where(
+            readings.c.device_id == scope.object_id
+        )
+        first, last = connection.execute(bounds).one()
+        cache[identity] = Period(first, last + timedelta(minutes=10)) if first else None
+    return cache[identity]
+
+
 def window_facts(
     scope: Scope, keys: Sequence[str], rows: Sequence[Sequence],
     sources: Mapping[str, Mapping[int, Source]],
+    loaded: Period | None = None,
 ) -> tuple[Fact, ...]:
     """Построить по факту на канал и десятиминутное окно периода [start, end).
 
@@ -258,6 +283,7 @@ def window_facts(
         keys: Ключи каналов в порядке столбцов rows после device_id и measured_at.
         rows: Строки измерений, уже ограниченные периодом.
         sources: Для канала и календарного года UTC источник загруженного архива.
+        loaded: Границы фактической загрузки для многолетнего файла прибора.
 
     Returns:
         Факты по каналам в порядке keys, внутри канала по времени. Нуль остаётся
@@ -281,6 +307,8 @@ def window_facts(
         for index, window in enumerate(windows):
             moment = window.period.start
             origin = sources[key].get(moment.year)
+            if loaded and not loaded.start <= moment < loaded.end:
+                origin = None
             found = by_window.get(index, ())
             value = None
             if origin is None:
@@ -317,17 +345,18 @@ def read_facts(connection: Connection, metrics: tuple[Metric, ...]) -> tuple[Fac
         _scada_archives(connection), _finished_imports(connection), keys, scope.object_id,
     )
     instruments = connection.get_execution_options().get('archive_cache', {}).get('instruments', {})
+    loaded = _instrument_period(connection, scope, keys[0])
     for key in keys:
         group, _ = _channels()[key]
         if group in ('meter', 'pmu'):
             sources[key] = {}
-            if group in instruments:
+            if loaded and group in instruments:
                 filename, checksum = instruments[group]
                 # Вспомогательные архивы охватывают несколько лет.
                 source = Source(filename, checksum, f'{key}#{scope.object_id}')
                 for year in range(scope.period.start.year, scope.period.end.year + 1):
                     sources[key][year] = source
-    return window_facts(scope, keys, rows, sources)
+    return window_facts(scope, keys, rows, sources, loaded)
 
 
 def series_step(period: Period, limit: int = 360) -> timedelta:
@@ -339,6 +368,7 @@ def series_step(period: Period, limit: int = 360) -> timedelta:
 
 def series_points(
     period: Period, step: timedelta, rows: Mapping[datetime, tuple], years: Sequence[int],
+    loaded: Period | None = None,
 ) -> tuple[Point, ...]:
     """Разложить агрегаты по сетке периода, не заполняя пропуски значениями.
 
@@ -347,6 +377,7 @@ def series_points(
         step: Длина отрезка графика, последний отрезок может быть короче.
         rows: Начало отрезка → (среднее, минимум, максимум, число значений).
         years: Годы с загруженным архивом канала.
+        loaded: Интервал загруженных меток прибора, если известен.
     """
     points = []
     start = period.start
@@ -356,10 +387,34 @@ def series_points(
         if count:
             quality = Quality.VALID if count >= expected else Quality.PARTIAL
         else:
-            quality = Quality.MISSING if start.year in years else Quality.NOT_LOADED
+            covered = start.year in years
+            if loaded:
+                covered = covered and start < loaded.end and min(start + step, period.end) > loaded.start
+            quality = Quality.MISSING if covered else Quality.NOT_LOADED
         points.append(Point(start, value, minimum, maximum, count, quality))
         start += step
     return tuple(points)
+
+
+def read_fleet_power(connection: Connection, period: Period) -> tuple[FleetPower, ...]:
+    """Получить средние по турбинам за [start, end) UTC, включая машины без измерений."""
+    readings = _measurement_table('turbine_measurements')
+    device = _PASSPORTS.c.device_id
+    power = readings.c.power_kw
+    within_period = (
+        (readings.c.device_id == device)
+        & (readings.c.measured_at >= period.start)
+        & (readings.c.measured_at < period.end)
+    )
+    query = (
+        select(device, func.avg(power), func.count(power))
+        .select_from(_PASSPORTS.outerjoin(readings, within_period))
+        .group_by(device)
+        .order_by(device)
+    )
+    expected = (period.end - period.start) // timedelta(minutes=10)
+    return tuple(FleetPower(device_id, mean, count, expected)
+                 for device_id, mean, count in connection.execute(query))
 
 
 def read_series(connection: Connection, scope: Scope, keys: Sequence[str]) -> tuple[Series, ...]:
@@ -389,15 +444,18 @@ def read_series(connection: Connection, scope: Scope, keys: Sequence[str]) -> tu
                 measurements.c.measured_at >= scope.period.start,
                 measurements.c.measured_at < scope.period.end,
             )
-            .group_by(bucket)
+            .group_by(func.rollup(bucket))
         )
         rows = {start: tuple(rest) for start, *rest in connection.execute(query)}
+        # ROLLUP возвращает итог по исходным измерениям с пустой меткой.
+        summary = SeriesSummary(*rows.pop(None))
         years = set(sources[key])
-        if group in ('meter', 'pmu') and group in instruments:
-            years = set(range(scope.period.start.year, scope.period.end.year + 1))
+        loaded = _instrument_period(connection, scope, key)
+        if group in ('meter', 'pmu'):
+            years = set(range(loaded.start.year, loaded.end.year + 1)) if loaded and group in instruments else set()
         result.append(Series(
             key, unit, int(step.total_seconds()),
-            series_points(scope.period, step, rows, years),
+            series_points(scope.period, step, rows, years, loaded), summary,
         ))
     return tuple(result)
 

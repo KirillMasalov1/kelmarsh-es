@@ -130,7 +130,9 @@ def evaluate_production(
             outputs.append(Fact(fact_id, check.scope, action.target, action.value,
                                 None, Quality.VALID, None, (rule.source,), decision_id))
         elif action.kind == 'finding':
-            findings.append(Finding(check.scope, action.target, action.value, (decision_id,)))
+            findings.append(Finding(
+                check.scope, action.target, action.value, (decision_id,), action.related_goal,
+            ))
         elif action.kind == 'evidence':
             testimony.append(HypothesisEvidence(action.target, action.value, decision_id))
         elif action.kind == 'follow_up':

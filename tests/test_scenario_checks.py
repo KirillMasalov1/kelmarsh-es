@@ -3,6 +3,7 @@
 import unittest
 from dataclasses import replace
 
+from backend.answer_data import prepare_verdict
 from backend.answers import compose_verdict
 from backend.domain import Check, Fact, Metric, Quality, Scope, Source
 from backend.engine import infer
@@ -30,12 +31,14 @@ class ScenarioTests(unittest.TestCase):
             def journal(scope: Scope) -> tuple[tuple[Event, Source], ...]:
                 return (event(0, end, message='Icing (stop)'),)
 
-            outcome, = infer((Check('F05', TURBINE),), catalog(), read, events=journal).outcomes
+            memory = infer((Check('F05', TURBINE),), catalog(), read, events=journal)
+            outcome, = memory.outcomes
             statuses = {row.hypothesis: row.status for row in outcome.verifications}
             self.assertEqual(statuses['H_STOP_POWER'], expected)
             self.assertEqual(statuses['H_ICING'], 'supported' if end else 'unchecked')
             if expected == 'conflict':
-                self.assertIn('противоречия', compose_verdict(outcome)[0])
+                self.assertIn('противоречия',
+                              compose_verdict(prepare_verdict(outcome), dict(memory.templates))[0])
 
     def test_sequence(self) -> None:
         """Повтор пары перед остановкой требует строгого порядка событий."""

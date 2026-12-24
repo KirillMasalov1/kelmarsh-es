@@ -1,5 +1,6 @@
-/* Окна ролей: графики и сводка для ремонтника, мощность турбин и дождь из купюр для аналитика.
-   Показываются только значения из /v1/series, выводы здесь не вычисляются. */
+/* Окна ролей: графики и сводка для ремонтника, мощность турбин для аналитика.
+   Сводка парка приходит из /v1/fleet-power, графики из /v1/series. */
+import { isProblem } from './client.js';
 import { CHANNEL, UNIT } from './labels.js';
 import { el } from './views.js';
 
@@ -13,25 +14,12 @@ const unit = (u) => UNIT[u] ?? u ?? '';
 const number = (v) => (v === null ? '—' : v.toLocaleString('ru-RU', { maximumFractionDigits: 1 }));
 const stamp = (ms) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
 const iso = (ms) => new Date(ms).toISOString().replace('.000Z', 'Z');
-const isProblem = (x) => x && !Array.isArray(x) && typeof x.code === 'string';
 const svg = (name, props = {}, ...children) => {
   const node = document.createElementNS('http://www.w3.org/2000/svg', name);
   for (const [key, value] of Object.entries(props)) node.setAttribute(key, value);
   node.append(...children);
   return node;
 };
-
-/* Среднее взвешено по числу значений в отрезке, пропуски не считаются нулями. */
-function summary(series) {
-  const points = series.points.filter((p) => p.value !== null);
-  const count = points.reduce((sum, p) => sum + p.count, 0);
-  if (!count) return { count, mean: null, min: null, max: null, last: null };
-  return {
-    count, mean: points.reduce((sum, p) => sum + p.value * p.count, 0) / count,
-    min: Math.min(...points.map((p) => p.minimum)), max: Math.max(...points.map((p) => p.maximum)),
-    last: points.at(-1),
-  };
-}
 
 /* Линия среднего и полоса от минимума до максимума. Пропуск разрывает линию. */
 function plot(series, width, height, range, domain) {
@@ -112,16 +100,15 @@ let shown = { object: null, chosen: [], zoom: null, redraw: () => {} };
 addEventListener('resize', () => shown.redraw());
 
 /* Окно ремонтника: каналы выбранного узла, графики, сводка за показанный отрезок. */
-async function monitoring(root, context) {
-  const own = ++ticket;
+async function monitoring(root, context, own) {
   const { client, object, assets, period, select } = context;
   const channels = await client.channels(object);
   if (own !== ticket) return;
   if (isProblem(channels)) { root.replaceChildren(el('p', { role: 'alert' }, channels.message)); return; }
   const head = el('h2', { class: 'sub' }, 'Мониторинг · ' + (assets.get(object)?.title ?? object));
   if (!channels.length) {
-    const turbines = [...assets.values()].filter((a) => assets.get(a.parent)?.parent === null);
-    root.replaceChildren(head, el('p', {}, 'У парка целиком нет своих датчиков. Выберите устройство:'),
+    const turbines = [...assets.values()].filter((asset) => asset.passport);
+    root.replaceChildren(head, el('p', {}, 'Нет доступных каналов.'),
       el('div', { class: 'chips' }, ...turbines.map((a) => el('button', { type: 'button', class: 'chip', onclick: () => select(a.id) }, a.title))));
     return;
   }
@@ -130,15 +117,22 @@ async function monitoring(root, context) {
     const preferred = FIRST.filter((id) => channels.some((c) => c.id === id));
     shown = { ...shown, object, zoom: null, chosen: (preferred.length ? preferred : channels.map((c) => c.id)).slice(0, LIMIT) };
   }
-  const range = shown.zoom ?? [Date.parse(period.start), Date.parse(period.end)];
+  const start = Date.parse(period.start);
+  const end = Date.parse(period.end);
+  if (shown.start !== start || shown.end !== end) {
+    shown = { ...shown, start, end, zoom: null };
+  }
+  const range = shown.zoom ?? [start, end];
   const data = shown.chosen.length
     ? await client.series({ object_id: object, period: { start: iso(range[0]), end: iso(range[1]) } }, shown.chosen) : [];
   if (own !== ticket) return;
   if (isProblem(data)) { root.replaceChildren(head, el('p', { role: 'alert' }, data.message)); return; }
-  const again = () => monitoring(root, context);
+  const again = () => renderWorkspace('mechanic', context);
   const zoom = (from, to) => {
     const round = (ms) => Math.round(ms / TEN_MINUTES) * TEN_MINUTES;
-    shown.zoom = [round(from), Math.max(round(to), round(from) + 6 * TEN_MINUTES)];
+    const left = Math.max(start, Math.min(round(from), end - 6 * TEN_MINUTES));
+    const right = Math.min(end, Math.max(round(to), left + 6 * TEN_MINUTES));
+    shown.zoom = [left, right];
     again();
   };
   const add = el('select', { class: 'f', 'aria-label': 'Добавить показатель' }, el('option', { value: '' }, 'добавить показатель…'),
@@ -148,55 +142,67 @@ async function monitoring(root, context) {
     const step = data[0] ? data[0].step_seconds / 60 : 0;
     root.replaceChildren(head,
       el('p', { class: 'hint' }, `${stamp(range[0])} — ${stamp(range[1])} UTC`
-        + (step ? ` · точка = ${step < 120 ? step + ' мин' : number(step / 60) + ' ч'}` : '') + ' · выделите участок мышью, чтобы приблизить'),
+        + (step ? ` · точка = ${step < 120 ? step + ' мин' : number(step / 60) + ' ч'}` : '')),
       el('div', { class: 'chips' }, ...shown.chosen.map((id) => el('button', { type: 'button', class: 'chip', title: 'Убрать график',
         onclick: () => { shown.chosen = shown.chosen.filter((c) => c !== id); again(); } }, name(id) + ' ×')), add,
         shown.zoom && el('button', { type: 'button', class: 'link', onclick: () => { shown.zoom = null; again(); } }, 'Весь период')),
       ...data.map((series) => chart(series, name(series.key), range, zoom)),
       data.length ? el('div', { class: 'scroll' }, el('table', {},
-        el('thead', {}, el('tr', {}, ...['Показатель', 'Последнее', 'Среднее', 'Минимум', 'Максимум', 'Значений'].map((t) => el('th', {}, t)))),
+        el('thead', {}, el('tr', {}, ...['Показатель', 'Последний интервал', 'Среднее', 'Минимум', 'Максимум', 'Значений'].map((t) => el('th', {}, t)))),
         el('tbody', {}, ...data.map((series) => {
-          const s = summary(series);
+          const { mean, minimum, maximum, count } = series.summary;
+          const last = series.points.findLast((point) => point.count > 0);
           return el('tr', {}, el('td', {}, [name(series.key), unit(series.unit)].filter(Boolean).join(', ')),
-            el('td', { title: s.last ? stamp(Date.parse(s.last.start)) + ' UTC' : '' }, number(s.last?.value ?? null)),
-            el('td', {}, number(s.mean)), el('td', {}, number(s.min)), el('td', {}, number(s.max)), el('td', {}, number(s.count)));
-        })))) : el('p', {}, 'Выберите показатель.'));
+            el('td', { title: last ? stamp(Date.parse(last.start)) + ' UTC' : '' }, number(last?.value ?? null)),
+            el('td', {}, number(mean)), el('td', {}, number(minimum)), el('td', {}, number(maximum)), el('td', {}, number(count)));
+        })))) : '');
   };
   shown.redraw = draw;
   draw();
 }
 
 /* Окно аналитика: средняя мощность каждой турбины за период в общем масштабе. */
-async function fleet(root, context) {
-  const own = ++ticket;
+async function fleet(root, context, own) {
   const { client, object, assets, period, select } = context;
-  shown.redraw = () => {};
-  const devices = [...assets.values()].filter((a) => assets.get(a.parent)?.parent === null);
-  const found = await Promise.all(devices.map(async (device) => {
-    const channels = await client.channels(device.id);
-    if (isProblem(channels) || !channels.some((c) => c.id === POWER)) return null;
-    const data = await client.series({ object_id: device.id, period }, [POWER]);
-    return isProblem(data) ? data : { device, series: data[0], stats: summary(data[0]) };
-  }));
+  const rows = await client.fleetPower(period);
   if (own !== ticket) return;
-  const failed = found.find(isProblem);
   const head = el('h2', { class: 'sub glow' }, 'Как работают турбины');
-  if (failed) { root.replaceChildren(head, el('p', { role: 'alert' }, failed.message)); return; }
-  const tiles = found.filter(Boolean);
-  const best = Math.max(...tiles.map((t) => t.stats.mean ?? 0));
-  const domain = bounds(tiles.map((t) => t.series));
+  if (isProblem(rows)) {
+    root.replaceChildren(head, el('p', { role: 'alert' }, rows.message));
+    return;
+  }
+  const tiles = rows.map(({ device_id, mean_kw, count, expected }) =>
+    el('button', { type: 'button', class: 'tile', onclick: () => select(device_id),
+      'aria-pressed': String(device_id === object) },
+    el('span', {}, assets.get(device_id)?.title ?? device_id),
+    el('strong', {}, number(mean_kw)),
+    el('span', { class: 'hint' }, 'кВт в среднем · ' + count + ' из ' + expected)));
+  root.replaceChildren(head, el('div', { class: 'tiles' }, ...tiles));
+
+  let selected = assets.get(object);
+  while (selected && !selected.passport) selected = assets.get(selected.parent);
+  const focus = rows.find((row) => row.device_id === selected?.id)
+    ?? rows.find((row) => row.count > 0);
+  if (!focus?.count) {
+    root.append(el('p', {}, 'За выбранный период нет показаний мощности.'));
+    return;
+  }
+
+  const device = focus.device_id;
+  let data;
+  try {
+    data = await client.series({ object_id: device, period }, [POWER]);
+  } catch {
+    if (own === ticket) root.append(el('p', { role: 'alert' }, 'Не удалось загрузить график.'));
+    return;
+  }
+  if (own !== ticket) return;
+  if (isProblem(data) || !data.length) {
+    root.append(el('p', { role: 'alert' }, data.message ?? 'Нет ряда мощности.'));
+    return;
+  }
   const range = [Date.parse(period.start), Date.parse(period.end)];
-  // У парка своего графика нет: показываем выбранную турбину, иначе лучшую.
-  const focus = tiles.find((t) => t.device.id === object) ?? tiles.find((t) => t.stats.mean === best) ?? tiles[0];
-  root.replaceChildren(head,
-    el('p', { class: 'hint' }, 'Средняя мощность за выбранный период. Нажмите на турбину, чтобы спросить о ней.'),
-    el('div', { class: 'tiles' }, ...tiles.map(({ device, series, stats }) => el('button', {
-      type: 'button', class: 'tile' + (best && stats.mean === best ? ' best' : ''),
-      'aria-pressed': String(device.id === object), onclick: () => select(device.id),
-    }, el('span', {}, device.title + (best && stats.mean === best ? ' · лучшая' : '')),
-      el('strong', {}, number(stats.mean === null ? null : Math.round(stats.mean))), el('span', { class: 'hint' }, 'кВт в среднем'),
-      svg('svg', { viewBox: '0 0 240 50', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, ...plot(series, 240, 50, range, domain))))),
-    focus ? chart(focus.series, `Мощность по времени · ${focus.device.title}`, range) : '');
+  root.append(chart(data[0], 'Мощность по времени · ' + (assets.get(device)?.title ?? device), range));
 }
 
 let rain = null;
@@ -225,10 +231,14 @@ let showing = null;
 /* Показать окно роли. context = null очищает окно, например при неверном периоде. */
 export function renderWorkspace(role, context) {
   const root = document.getElementById('panel');
-  if (role !== showing) { showing = role; money(role === 'analyst'); shown.redraw = () => {}; }
+  if (role !== showing) { showing = role; money(role === 'analyst'); }
   root.className = 'in workspace ' + role;
-  if (!context?.object || !context.client.series) { ticket += 1; root.replaceChildren(); return; }
+  const own = ++ticket;
+  shown.redraw = () => {};
+  if (!context?.object) { root.replaceChildren(); return; }
   root.replaceChildren(el('p', { class: 'hint', role: 'status' }, 'Загружаем показания…'));
-  (role === 'analyst' ? fleet : monitoring)(root, context)
-    .catch(() => root.replaceChildren(el('p', { role: 'alert' }, 'Не удалось получить показания.')));
+  (role === 'analyst' ? fleet : monitoring)(root, context, own)
+    .catch(() => {
+      if (own === ticket) root.replaceChildren(el('p', { role: 'alert' }, 'Не удалось получить показания.'));
+    });
 }

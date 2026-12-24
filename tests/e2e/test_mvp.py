@@ -57,11 +57,14 @@ class MvpTests(unittest.TestCase):
         cls.server.terminate()
         cls.server.wait(timeout=30)
 
-    def analyse(self, object_id: str, start: str, end: str, goal: str = 'F02') -> dict:
+    def analyse(
+        self, object_id: str, start: str, end: str, goal: str | tuple[str, ...] = 'F02',
+    ) -> dict:
         """Поставить задачу и дождаться конечного статуса."""
         run_id = str(uuid4())
         response = self.http.post('/v1/analyses', json={
-            'run_id': run_id, 'mode': 'targeted', 'goals': [goal],
+            'run_id': run_id, 'mode': 'targeted',
+            'goals': [goal] if isinstance(goal, str) else list(goal),
             'scope': {'object_id': object_id, 'period': {'start': start, 'end': end}},
         })
         self.assertEqual(response.status_code, 202, response.text)
@@ -102,10 +105,68 @@ class MvpTests(unittest.TestCase):
         self.assertIn('Kelmarsh ES', self.http.get('/').text)
         objects = self.http.get('/v1/objects').json()
         self.assertEqual(objects[0]['class_id'], 'Farm')
+        self.assertIn(2022, objects[0]['scada_years'])
         goals = self.http.get('/v1/goals', params={
             'object_id': '1', 'start': '2022-01-01T00:00:00Z', 'end': '2022-01-02T00:00:00Z',
         }).json()
         self.assertIn('F02', [goal['id'] for goal in goals])
+
+    def test_verification_reports(self) -> None:
+        """Проверить все цели на турбине и парке по одному реальному месяцу."""
+        period = {'start': '2022-01-01T00:00:00Z', 'end': '2022-02-01T00:00:00Z'}
+        expected = {f'F{index:02}' for index in range(1, 15)}
+        checked = set()
+        for object_id in ('1', 'farm/kelmarsh'):
+            with self.subTest(object_id=object_id):
+                options = self.http.get('/v1/goals', params={'object_id': object_id, **period})
+                self.assertEqual(options.status_code, 200)
+                goals = tuple(item['id'] for item in options.json() if item['id'] in expected)
+                status = self.analyse(object_id, period['start'], period['end'], goals)
+                self.assertEqual(status['status'], 'completed', status['error'])
+                report = status['report']
+                decisions = {item['id'] for item in report['decisions']}
+                self.assertEqual(tuple(item['check']['goal'] for item in report['outcomes']), goals)
+                for outcome in report['outcomes']:
+                    self.assertTrue(outcome['verdict'])
+                    self.assertNotEqual(outcome['cause'], 'confirmed')
+                    self.assertLessEqual(
+                        {item['decision_id'] for item in outcome['verifications']}, decisions,
+                    )
+                checked.update(goals)
+        self.assertEqual(checked, expected)
+
+    def test_fleet_power(self) -> None:
+        """Сопоставить групповую выборку с рядом турбины на тех же метках."""
+        objects = self.http.get('/v1/objects').json()
+        machines = {item['id']: item['passport'] for item in objects if item['passport']}
+        self.assertEqual(machines['1']['rated_kw'], 2050)
+        params = {'start': '2022-01-01T00:00:00Z', 'end': '2022-01-01T01:00:00Z'}
+        rows = self.http.get('/v1/fleet-power', params=params).json()
+        self.assertEqual(set(machines), {row['device_id'] for row in rows})
+        first = next(row for row in rows if row['device_id'] == '1')
+        series = self.http.get('/v1/series', params={
+            **params, 'object_id': '1', 'channel': 'turbine_measurements.power_kw',
+        }).json()
+        values = [point['value'] for point in series[0]['points'] if point['value'] is not None]
+        self.assertEqual(series[0]['summary']['count'], len(values))
+        self.assertAlmostEqual(series[0]['summary']['mean'], first['mean_kw'])
+        self.assertEqual(first['expected'], 6)
+        self.assertEqual(first['count'], len(values))
+        self.assertAlmostEqual(first['mean_kw'], sum(values) / len(values))
+        empty = self.http.get('/v1/fleet-power', params={
+            'start': '2000-01-01T00:00:00Z', 'end': '2000-01-02T00:00:00Z',
+        }).json()
+        self.assertEqual(len(empty), len(machines))
+        invalid = self.http.get('/v1/fleet-power', params={**params, 'end': params['start']})
+        self.assertEqual(invalid.status_code, 422)
+        empty_series = self.http.get('/v1/series', params={
+            'start': '2000-01-01T00:00:00Z', 'end': '2000-01-02T00:00:00Z',
+            'object_id': 'Grid_Meter', 'channel': 'meter_measurements.export_kwh',
+        }).json()[0]
+        self.assertEqual(empty_series['summary']['count'], 0)
+        self.assertIsNone(empty_series['summary']['mean'])
+        self.assertTrue(all(point['quality'] == 'not_loaded' for point in empty_series['points']))
+        self.assertTrue(all(row['mean_kw'] is None and not row['count'] for row in empty))
 
     def test_above_model(self) -> None:
         """Турбина 1: превышение ориентира объясняется сравнением мощностей."""

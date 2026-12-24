@@ -1,25 +1,22 @@
 /* Состояние одного экрана и порядок запросов. Точка входа интерфейса.
    Выводы в интерфейсе не вычисляются: показывается то, что вернул API. */
-import { httpClient } from './client.js';
-import { mountScene, showCamera, showSeason, PARK } from './scene.js';
+import { httpClient as client, isProblem } from './client.js';
+import { mountScene, showCamera, showSeason } from './scene.js';
 import { el, renderResult, setTheme } from './views.js';
 import { renderWorkspace } from './monitor.js';
 
-const DEMO = new URLSearchParams(location.search).has('demo');
-const client = DEMO ? (await import('./demo.js')).demoClient() : httpClient;
 
 const roleFromAddress = () => (location.hash === '#mechanic' ? 'mechanic' : 'analyst');
 const state = { role: roleFromAddress(), assets: new Map(), options: [], object: null, goal: null, view: { status: 'idle' }, ticket: 0, goalTicket: 0, limit: 20 };
 const $ = (id) => document.getElementById(id);
-const isProblem = (x) => x && !Array.isArray(x) && typeof x.code === 'string' && 'message' in x;
 const scope = () => ({ object_id: state.object, period: { start: $('start').value + 'T00:00:00Z', end: $('end').value + 'T00:00:00Z' } });
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-const offline = { code: 'unavailable', message: 'Сервер недоступен. Проверьте, запущен ли backend, и повторите.' };
+const offline = { code: 'unavailable', message: 'Сервер недоступен.' };
 
 /* Турбина на пейзаже, которой принадлежит объект: сама или владелец выбранного узла. */
 function turbine() {
   let asset = state.assets.get(state.object);
-  while (asset && !PARK[asset.id]) asset = state.assets.get(asset.parent);
+  while (asset && !asset.passport) asset = state.assets.get(asset.parent);
   return asset ? asset.id : null;
 }
 
@@ -29,7 +26,7 @@ function render() {
   $('run').textContent = loading ? 'Считаем…' : 'Рассчитать';
   $('result').setAttribute('aria-busy', String(loading));
   $('sceneBox').classList.toggle('gust', loading);
-  renderResult(state, { demo: DEMO, more: () => { state.limit += 20; render(); }, ask: openQuestion });
+  renderResult(state, { more: () => { state.limit += 20; render(); }, ask: openQuestion });
 }
 
 const periodError = () => (!$('start').value || !$('end').value ? 'Укажите обе даты.' : $('start').value < $('end').value ? '' : 'Начало должно быть раньше конца.');
@@ -57,13 +54,14 @@ function chooseRole() {
   state.role = roleFromAddress();
   for (const b of document.querySelectorAll('[data-role]')) b.setAttribute('aria-pressed', String(b.dataset.role === state.role));
   state.ticket += 1; state.view = { status: 'idle' }; render();
-  showError(periodError());
+  if (state.object) showError(periodError());
   if (state.options.length) fillQuestions();
   workspace();
 }
 
 /* Смена объекта или периода отменяет ожидание прежнего отчёта и обновляет вопросы. */
 async function contextChanged() {
+  showSeason();
   state.ticket += 1; state.view = { status: 'idle' }; render();
   const ticket = ++state.goalTicket;
   state.options = []; $('goal').replaceChildren();   // прежние вопросы могут не подходить объекту
@@ -99,7 +97,7 @@ async function submit(event) {
   const goal = $('goal').value;
   const request = { run_id: uuid(), scope: scope(), mode: 'targeted', goals: goal === 'all' ? questions().map((o) => o.id) : [goal] };
   state.view = { status: 'loading' }; state.limit = 20; render();
-  // Форма встаёт наверх экрана, индикатор и ответ — сразу под ней. Автозапуск демо страницу не двигает.
+  // После запроса показать форму, индикатор и ответ в верхней части экрана.
   if (event) $('ask').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
   const began = Date.now();
   const clock = setInterval(() => {
@@ -124,22 +122,35 @@ async function submit(event) {
 }
 
 async function start() {
-  mountScene(turbine); showSeason(); render();
+  render();
   let assets;
   try { assets = await client.objects(); } catch { assets = offline; }
-  if (isProblem(assets)) { state.view = { status: 'failed', error: assets }; return render(); }
+  const farm = Array.isArray(assets) ? assets.find((asset) => asset.parent === null) : null;
+  if (isProblem(assets) || !Array.isArray(farm?.scada_years)) {
+    showError(isProblem(assets) ? assets.message : 'Обновите запущенный сервер Kelmarsh ES.');
+    return;
+  }
+  mountScene(assets, turbine, selectObject);
   state.assets = new Map(assets.map((a) => [a.id, a]));
   const depth = (a) => (state.assets.has(a.parent) ? 1 + depth(state.assets.get(a.parent)) : 0);
   $('object').replaceChildren(...assets.map((a) => el('option', { value: a.id }, '\u00a0\u00a0'.repeat(depth(a)) + a.title)));
-  const root = assets.find((a) => a.parent === null).id;
+  const root = farm.id;
+  if (farm.scada_years.length && !$('start').value && !$('end').value) {
+    const year = farm.scada_years.at(-1);
+    $('start').value = year + '-01-01';
+    $('end').value = (year + 1) + '-01-01';
+  }
+  showSeason();
   for (const b of [$('farm'), $('back')]) b.addEventListener('click', () => selectObject(root));
   await selectObject(root);
-  if (DEMO) submit();                                         // демо сразу показывает отчёт, как в макете
 }
 
 let saved = null; try { saved = localStorage.getItem('theme'); } catch {}
 setTheme(saved || 'dark');
-$('theme').addEventListener('click', () => setTheme($('app').classList.contains('light') ? 'dark' : 'light'));
+$('theme').addEventListener('click', () => {
+  const light = document.documentElement.classList.contains('light');
+  setTheme(light ? 'dark' : 'light');
+});
 $('form').addEventListener('submit', submit);
 $('start').addEventListener('change', contextChanged);
 $('end').addEventListener('change', contextChanged);
@@ -149,5 +160,4 @@ $('day').addEventListener('input', showSeason);
 for (const b of document.querySelectorAll('[data-role]')) b.addEventListener('click', () => { location.hash = b.dataset.role; });
 addEventListener('hashchange', chooseRole);
 chooseRole();
-for (const b of document.querySelectorAll('[data-tag]')) b.addEventListener('click', () => selectObject(b.dataset.tag));
 start();

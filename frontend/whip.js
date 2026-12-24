@@ -88,6 +88,7 @@ function createHitMusic() {
 
 // Один цикл для всего парка. Повторный удар продлевает ускорение той же машины.
 function createBoosts(scene, dropNotes) {
+  const turbineCount = scene.querySelectorAll('[data-turbine]').length;
   const active = new Map();
   let nextDrop = 0;
 
@@ -97,7 +98,7 @@ function createBoosts(scene, dropNotes) {
       spin.updatePlaybackRate(1 + 16 * remaining ** 2);
       if (!remaining || spin.playState === 'idle') active.delete(target);
     }
-    if (active.size !== 6) {
+    if (active.size !== turbineCount) {
       nextDrop = 0;
     } else if (now >= nextDrop) {
       dropNotes(scene, nextDrop ? 5 : 24);

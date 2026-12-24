@@ -133,10 +133,16 @@ class LoaderTests(unittest.TestCase):
             shutil.copytree(ROOT, root, ignore=shutil.ignore_patterns('__pycache__'))
             shutil.copytree(ROOT.parent / 'database/mappings', root.parent / 'database/mappings')
             cases = (
+                ('goals/presentation', '{energy}', '{unknown}'),
                 ('goals/presentation', '{value}', '{value.__class__}'),
                 ('goals/presentation', '{channels}', '{channels:04}'),
+                ('goals/presentation', 'missing total machines months',
+                 'missing total machines machines'),
+                ('goals/presentation', 'display.limit: "5"', 'display.limit: "0"'),
                 ('goals/execution', 'selection_rule: LINK.01', 'selection_rule: POWER.01'),
                 ('goals/execution', 'minimum_peers: 3', 'minimum_peers: 0'),
+                ('goals/execution', 'goal: F10, when: hot_runs', 'goal: F07, when: hot_runs'),
+                ('goals/verdicts', '{action}', '{action.__class__}'),
                 ('manifest', 'WIND.01', 'UNKNOWN'),
                 ('manifest', 'scenarios.yaml', 'missing.yaml'),
                 ('frames/classes', 'Device: null', 'Device: MM92'),
@@ -155,6 +161,8 @@ class LoaderTests(unittest.TestCase):
                 ('relations/types', 'subject: pitch', 'subject: yaw'),
                 ('relations/types', 'count: "1..*"', 'count: "1"'),
                 ('relations/types', 'rotor/blade/{position}', 'axis/{position}'),
+                ('goals/presentation', '{usable} из {expected}', '{usable} из {value}'),
+                ('rules/loss', 'related_goal: F05', 'related_goal: F99'),
                 ('rules/scenarios', 'id: ENERGY.01', 'id: LOSS.R01'),
                 ('rules/scenarios', 'F01.present', 'F01.unknown'),
                 ('rules/scenarios', 'goal: F01', 'goal: F14'),

@@ -265,7 +265,7 @@ def coverage(job: Calculation) -> Iterator[Observation]:
         return
     channels = job.read(job.device, job.channels)
     unloaded = isolated = common = comparable = 0
-    for row in zip(*(channel.quality for channel in channels.values())):
+    for row in zip(*(channel.qualities() for channel in channels.values())):
         unloaded += int(Quality.NOT_LOADED in row)
         available = len(row) - row.count(Quality.NOT_LOADED)
         if available < 2:

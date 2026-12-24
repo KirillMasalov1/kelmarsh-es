@@ -5,6 +5,8 @@ export interface Asset {
   readonly title: string;
   readonly parent: string | null;
   readonly class_id: string;
+  readonly passport: TurbinePassport | null;
+  readonly scada_years: ReadonlyArray<number>;
 }
 
 export interface Check {
@@ -39,6 +41,7 @@ export interface Fact {
   readonly sources: ReadonlyArray<Source>;
   readonly derived_by: string | null;
   readonly context: string;
+  readonly wind: WindGroup | null;
 }
 
 export interface Finding {
@@ -46,6 +49,7 @@ export interface Finding {
   readonly kind: "observation" | "hypothesis" | "recommendation" | "limitation";
   readonly text: string;
   readonly decision_ids: ReadonlyArray<string>;
+  readonly related_goal: string | null;
 }
 
 export interface Option {
@@ -59,6 +63,8 @@ export interface Outcome {
   readonly status: "resolved" | "partial" | "insufficient" | "conflict" | "exhausted";
   readonly cause: "confirmed" | "supported" | "unconfirmed" | "conflict" | "no_deviation" | null;
   readonly answer: ReadonlyArray<string>;
+  readonly fields: ReadonlyArray<string>;
+  readonly monthly: string | null;
   readonly verifications: ReadonlyArray<Verification>;
   readonly verdict: ReadonlyArray<string>;
 }
@@ -105,6 +111,39 @@ export interface Series {
   readonly unit: string | null;
   readonly step_seconds: number;
   readonly points: ReadonlyArray<Point>;
+  readonly summary: SeriesSummary | null;
+}
+
+export interface SeriesSummary {
+  readonly mean: number | null;
+  readonly minimum: number | null;
+  readonly maximum: number | null;
+  readonly count: number;
+}
+
+export interface FleetPower {
+  readonly device_id: string;
+  readonly mean_kw: number | null;
+  readonly count: number;
+  readonly expected: number;
+}
+
+export interface TurbinePassport {
+  readonly manufacturer: string | null;
+  readonly model: string | null;
+  readonly commissioned: string | null;
+  readonly rated_kw: number | null;
+  readonly height_m: number | null;
+  readonly diameter_m: number | null;
+  readonly elevation_m: number | null;
+}
+
+export interface WindGroup {
+  readonly peer_id: string;
+  readonly speed_ms: number;
+  readonly observations: number;
+  readonly control: number | null;
+  readonly eligible: boolean;
 }
 
 export interface Verification {

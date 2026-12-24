@@ -44,7 +44,8 @@ def declarations() -> str:
     public_types = (
         domain.Asset, domain.Check, domain.Coverage, domain.Decision, domain.Fact, domain.Finding,
         domain.Option, domain.Outcome, domain.Period, domain.Point, domain.Problem, domain.Property,
-        domain.Report, domain.Series, domain.Verification,
+        domain.Report, domain.Series, domain.SeriesSummary, domain.FleetPower,
+        domain.TurbinePassport, domain.WindGroup, domain.Verification,
         domain.Request, domain.Rule, domain.Scope, domain.Source, domain.TaskStatus,
     )
     for message in public_types:

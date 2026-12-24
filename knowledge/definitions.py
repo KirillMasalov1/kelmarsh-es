@@ -34,6 +34,7 @@ class Action:
     kind: str
     target: str
     value: Scalar | None = None
+    related_goal: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +185,9 @@ class Execution:
     selection_rule: str | None
     templates: tuple[tuple[str, str], ...]
     limitations: tuple[tuple[str, str], ...]
+    without_channels: tuple[str, ...] = ()
+    attribution_order: tuple[str, ...] = ()
+    supplement: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,6 +204,7 @@ class Bundle:
     schema: Schema | None = None
     execution: tuple[Execution, ...] = ()
     messages: tuple[tuple[str, str], ...] = ()
+    verdicts: tuple[tuple[str, str], ...] = ()
 
 
 class KnowledgeLoader(Protocol):

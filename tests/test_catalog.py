@@ -202,7 +202,11 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(options[0], Asset('farm/kelmarsh', 'Kelmarsh', None, 'Farm'))
         self.assertEqual([option.id for option in options if option.parent == 'farm/kelmarsh'],
                          ['1', '2', 'Grid_Meter', 'PMU'])
-        self.assertEqual(by_id['1'], Asset('1', 'Устройство 1', 'farm/kelmarsh', 'MM92'))
+        machine = by_id['1']
+        self.assertEqual(machine.passport.rated_kw, 2050)
+        self.assertEqual(machine.passport.commissioned, '2016-04-15')
+        self.assertIsNone(machine.passport.elevation_m)
+        self.assertIsNone(by_id['1/drivetrain/gearbox'].passport)
         self.assertEqual(by_id['1/drivetrain/gearbox'],
                          Asset('1/drivetrain/gearbox', 'Редуктор', '1/drivetrain', 'Gearbox'))
         self.assertEqual(by_id['2/rotor/blade/B'].title, 'Лопасть B')
